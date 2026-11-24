@@ -11,12 +11,20 @@ import type { EventRow, EventWithVenueRow, ProfileRow, VenueRow } from './types'
 // 20260801000000_add_venue_can_display.sql — so no extra filtering is
 // needed here beyond what each query is actually asking for.
 
+// venues!inner (not a plain embed) so a market filter on the embedded
+// column actually restricts the top-level events rows, matching the
+// precedent already established in
+// data/ingestion/api/server.js's /api/categories route
+// (`select('category, venues!inner(longitude, latitude)')`). Every event
+// already has a `not null references venues(id)`, so this is behaviorally
+// identical to a plain embed for every existing caller.
 const EVENT_WITH_VENUE_SELECT = `
   id, venue_id, title, description, categories, sub_categories, start_time, end_time,
   price_text, is_free, image_url, source_url, ticket_url, organizer_name, is_featured,
-  venues (
+  age_restriction, source_name, external_id, tags,
+  venues!inner (
     id, name, address, address_line, city, region, neighborhood,
-    website_url, venue_opening_hours, latitude, longitude
+    website_url, venue_opening_hours, latitude, longitude, image_url, is_permanent
   )
 `;
 
@@ -24,11 +32,14 @@ export type GetUpcomingEventsOptions = {
   category?: string;
   search?: string;
   limit?: number;
+  /** Scopes to one market (see @offmap/shared's MARKET_SLUGS) — omit for an
+   * explicitly ID-scoped or already geo-scoped caller that doesn't need it. */
+  market?: string;
 };
 
 export async function getUpcomingEvents(
   supabase: SupabaseClient,
-  { category, search, limit = 24 }: GetUpcomingEventsOptions = {}
+  { category, search, limit = 24, market }: GetUpcomingEventsOptions = {}
 ): Promise<EventWithVenueRow[]> {
   let query = supabase
     .from('events')
@@ -46,6 +57,9 @@ export async function getUpcomingEvents(
       type: 'websearch',
       config: 'english',
     });
+  }
+  if (market) {
+    query = query.eq('venues.market', market);
   }
 
   const { data, error } = await query;
@@ -95,7 +109,7 @@ export async function getEventById(
 const VENUE_SELECT = `
   id, name, address, address_line, city, region, neighborhood,
   categories, sub_categories, is_permanent, website_url,
-  venue_opening_hours, description, phone, image_url, latitude, longitude, is_featured
+  venue_opening_hours, description, phone, image_url, latitude, longitude, is_featured, market
 `;
 
 export type GetVenuesOptions = {
@@ -105,6 +119,9 @@ export type GetVenuesOptions = {
   /** Caps to a single page instead of exhaustively paginating — for preview
    * rails/drilldowns that only need a bounded list, not "every venue". */
   limit?: number;
+  /** Scopes to one market (see @offmap/shared's MARKET_SLUGS) — omit for an
+   * explicitly ID-scoped caller (saved venues, etc.) that doesn't need it. */
+  market?: string;
 };
 
 // PostgREST caps a single response at 1000 rows by default — the venues
@@ -115,7 +132,7 @@ const PAGE_SIZE = 1000;
 
 function applyVenueFilters(
   supabase: SupabaseClient,
-  { onlyGeocoded, category, search }: Pick<GetVenuesOptions, 'onlyGeocoded' | 'category' | 'search'>
+  { onlyGeocoded, category, search, market }: Pick<GetVenuesOptions, 'onlyGeocoded' | 'category' | 'search' | 'market'>
 ) {
   // is_featured puts manually-pinned venues first within a category; .order('id')
   // after it is required for correctness, not just presentation — without an
@@ -145,15 +162,18 @@ function applyVenueFilters(
   if (search && search.trim()) {
     query = query.ilike('name', `%${search.trim()}%`);
   }
+  if (market) {
+    query = query.eq('market', market);
+  }
   return query;
 }
 
 export async function getVenues(
   supabase: SupabaseClient,
-  { onlyGeocoded = true, category, search, limit }: GetVenuesOptions = {}
+  { onlyGeocoded = true, category, search, limit, market }: GetVenuesOptions = {}
 ): Promise<VenueRow[]> {
   if (limit != null) {
-    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, search }).limit(limit);
+    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, search, market }).limit(limit);
     if (error) throw new Error(`getVenues failed: ${error.message}`);
     return (data ?? []) as unknown as VenueRow[];
   }
@@ -162,7 +182,7 @@ export async function getVenues(
   let from = 0;
 
   while (true) {
-    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, search }).range(
+    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, search, market }).range(
       from,
       from + PAGE_SIZE - 1
     );
@@ -193,6 +213,59 @@ export async function getVenueById(
     .maybeSingle();
   if (error) throw new Error(`getVenueById failed: ${error.message}`);
   return (data ?? null) as unknown as VenueRow | null;
+}
+
+const DUPLICATE_VENUE_RADIUS_METERS = 75;
+
+function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const earthRadiusMeters = 6371000;
+  const toRad = (degrees: number) => (degrees * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * earthRadiusMeters * Math.asin(Math.sqrt(a));
+}
+
+// The ingestion pipeline can end up with more than one venues row for the
+// same real-world place (see 20261124000000_fix_venue_purge_duplicate_churn.sql
+// for how) — each incarnation gets its own id, and events scraped while one
+// incarnation was live only ever reference that incarnation's id. A venue
+// page looking up events by a single id can then come up empty even though
+// the place clearly has events (they just show up fine in event search,
+// which has no venue_id dependency). This finds every venue row sharing the
+// same identity signature merge_duplicate_venues uses (20260710000000) —
+// identical normalized_venue_name within 75m — so callers can query events
+// across the whole cluster instead of just the one id venue search/a link
+// happened to resolve to.
+export async function getDuplicateVenueIds(supabase: SupabaseClient, venueId: number): Promise<number[]> {
+  const { data: target, error: targetError } = await supabase
+    .from('venues')
+    .select('normalized_venue_name, latitude, longitude')
+    .eq('id', venueId)
+    .maybeSingle();
+  if (targetError) throw new Error(`getDuplicateVenueIds failed: ${targetError.message}`);
+  if (!target?.normalized_venue_name || target.latitude == null || target.longitude == null) {
+    return [venueId];
+  }
+
+  const { data: candidates, error: candidatesError } = await supabase
+    .from('venues')
+    .select('id, latitude, longitude')
+    .eq('normalized_venue_name', target.normalized_venue_name)
+    .not('latitude', 'is', null)
+    .not('longitude', 'is', null);
+  if (candidatesError) throw new Error(`getDuplicateVenueIds failed: ${candidatesError.message}`);
+
+  const ids = (candidates ?? [])
+    .filter(
+      (v) =>
+        haversineMeters(target.latitude!, target.longitude!, v.latitude!, v.longitude!) <=
+        DUPLICATE_VENUE_RADIUS_METERS
+    )
+    .map((v) => v.id as number);
+
+  return ids.length > 0 ? ids : [venueId];
 }
 
 export type GetNearbyEventsOptions = {
@@ -244,6 +317,41 @@ export async function updateProfile(
   const { data, error } = await supabase.from('profiles').update(patch).eq('id', userId).select().single();
   if (error) throw new Error(`updateProfile failed: ${error.message}`);
   return data as ProfileRow;
+}
+
+// ============================================ community_submissions ====
+// User-submitted "add an event/place" leads (mobile's "+" tab, web's
+// /suggest page) — a staging table, not a direct write to venues/events;
+// see supabase/migrations/20261118030000_add_community_submissions.sql.
+// RLS restricts insert/select to auth.uid() = submitted_by_user_id, so
+// supabase here must carry the signed-in user's session.
+
+export type CommunitySubmissionInput = {
+  kind: 'event' | 'place';
+  name: string;
+  link: string;
+  address: string;
+  startTime: string | null;
+  priceText: string | null;
+  description: string | null;
+  submittedByUserId: string;
+};
+
+export async function insertCommunitySubmission(
+  supabase: SupabaseClient,
+  input: CommunitySubmissionInput
+): Promise<void> {
+  const { error } = await supabase.from('community_submissions').insert({
+    kind: input.kind,
+    name: input.name,
+    link: input.link,
+    address: input.address,
+    start_time: input.startTime,
+    price_text: input.priceText,
+    description: input.description,
+    submitted_by_user_id: input.submittedByUserId,
+  });
+  if (error) throw new Error(`insertCommunitySubmission failed: ${error.message}`);
 }
 
 // ====================================================== saved_events ====

@@ -2,17 +2,20 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ClockIcon, MapPinIcon, PhoneIcon } from '@phosphor-icons/react/ssr';
 
-import { getVenueById } from '@offmap/db';
-import { buildDirectionsUrl, formatVenueHours, primaryCategory } from '@offmap/shared';
+import { getDuplicateVenueIds, getEventsByVenueIds, getVenueById } from '@offmap/db';
+import { buildDirectionsUrl, primaryCategory, splitVenueHoursRows, toOffmapEvent } from '@offmap/shared';
 
 import { ActionButtons } from '@/components/detail/action-buttons';
 import { DetailHero } from '@/components/detail/detail-hero';
+import { DetailPanel } from '@/components/detail/detail-panel';
 import { FactCard } from '@/components/detail/fact-card';
+import { EventCard } from '@/components/home/event-card';
 import { Pill } from '@/components/ui/pill';
 import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
 
 import styles from './page.module.css';
+import railStyles from '@/components/ui/card-rail.module.css';
 
 export const revalidate = 300;
 
@@ -27,13 +30,24 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function VenueDetailPage({ params }: PageProps) {
   const { id } = await params;
-  const venue = await getVenueById(await getServerSupabase(), id);
+  const supabase = await getServerSupabase();
+  const venue = await getVenueById(supabase, id);
   // A venue that only exists because of a one-off event has no standalone
   // page — it's only ever shown as that event's location (see event/[id]).
   if (!venue || !venue.is_permanent) notFound();
 
+  // Events may be scraped against a different (duplicate) venues row for
+  // this same real-world place than the one search/this page resolved to —
+  // see getDuplicateVenueIds for why. Query events across the whole
+  // cluster, not just venue.id.
+  const duplicateVenueIds = await getDuplicateVenueIds(supabase, venue.id);
+  const upcomingRows = await getEventsByVenueIds(supabase, duplicateVenueIds);
+  const upcomingEvents = upcomingRows.map(toOffmapEvent);
+
   const category = primaryCategory(venue.categories);
   const accent = category?.accent ?? 'lavender';
+  const hoursRows = splitVenueHoursRows(venue.venue_opening_hours);
+  const directionsUrl = buildDirectionsUrl(venue.address);
 
   return (
     <main className={`container ${styles.page}`}>
@@ -46,40 +60,82 @@ export default async function VenueDetailPage({ params }: PageProps) {
       />
 
       <div className={styles.body}>
-        <Pill accent={accent}>{category?.label ?? 'Permanent spot'}</Pill>
-        <h1 className={styles.title}>{venue.name}</h1>
+        <div className={styles.layout}>
+          <div className={styles.main}>
+            <Pill accent={accent}>{category?.label ?? 'Permanent spot'}</Pill>
+            <h1 className={styles.title}>{venue.name}</h1>
 
-        <div className={styles.venueRow}>
-          <MapPinIcon weight="regular" size={15} />
-          <span>
-            {venue.address}
-            {venue.neighborhood ? ` · ${venue.neighborhood}` : ''}
-          </span>
-        </div>
+            <div className={styles.venueRow}>
+              <MapPinIcon weight="regular" size={15} />
+              <span>
+                {venue.address}
+                {venue.neighborhood ? ` · ${venue.neighborhood}` : ''}
+              </span>
+            </div>
 
-        <div className={styles.factGrid}>
-          <FactCard
-            accent={accent}
-            label="Hours"
-            value={formatVenueHours(venue.venue_opening_hours) ?? 'Not listed'}
-            icon={<ClockIcon weight="regular" size={15} />}
-          />
-          <FactCard
-            accent={accent}
-            label="Phone"
-            value={venue.phone ?? 'Not listed'}
-            icon={<PhoneIcon weight="regular" size={15} />}
-          />
-        </div>
+            {venue.sub_categories.length > 0 ? (
+              <div className={styles.chipRow}>
+                {venue.sub_categories.map((sub) => (
+                  <Pill key={sub} accent={accent}>
+                    {sub}
+                  </Pill>
+                ))}
+              </div>
+            ) : null}
 
-        {venue.description ? (
-          <div className={styles.section}>
-            <h4>About</h4>
-            <p>{venue.description}</p>
+            {venue.description ? (
+              <div className={styles.section}>
+                <h4>About</h4>
+                <p>{venue.description}</p>
+              </div>
+            ) : null}
+
+            {upcomingEvents.length > 0 ? (
+              <div className={railStyles.rowSection}>
+                <div className={railStyles.rowHead}>
+                  <h3 className={railStyles.rowTitle}>Upcoming events here</h3>
+                </div>
+                <div className={railStyles.rail}>
+                  {upcomingEvents.map((event) => (
+                    <EventCard key={event.id} event={event} />
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
-        ) : null}
 
-        <ActionButtons websiteUrl={venue.website_url} directionsUrl={buildDirectionsUrl(venue.address)} />
+          <aside className={styles.side}>
+            {venue.phone ? (
+              <FactCard
+                accent={accent}
+                label="Phone"
+                value={venue.phone}
+                icon={<PhoneIcon weight="regular" size={15} />}
+              />
+            ) : null}
+
+            <DetailPanel label="Hours" icon={<ClockIcon weight="regular" size={14} />}>
+              {hoursRows.length > 0 ? (
+                <ul className={styles.hoursList}>
+                  {hoursRows.map((row, i) => (
+                    <li key={i}>{row}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className={styles.panelMuted}>Not listed</p>
+              )}
+            </DetailPanel>
+
+            <DetailPanel label="Location" icon={<MapPinIcon weight="regular" size={14} />}>
+              <p className={styles.panelAddress}>
+                {venue.address}
+                {venue.neighborhood ? <span>{venue.neighborhood}</span> : null}
+              </p>
+            </DetailPanel>
+
+            <ActionButtons websiteUrl={venue.website_url} directionsUrl={directionsUrl} />
+          </aside>
+        </div>
       </div>
     </main>
   );
