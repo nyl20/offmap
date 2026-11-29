@@ -3,11 +3,12 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { getDb } from '../db/supabase.js';
-import { NYC, upsertVenue, insertEvent, classifyRow } from '../db/funnel.js';
+import { upsertVenue, insertEvent, classifyRow } from '../db/funnel.js';
 import { createDraft, getDraftById, markDraftConfirmed } from '../db/socialImportDrafts.js';
 import { extractTikTokImport } from '../scrapers/tiktok/index.js';
 import { geocodeAddress, buildGeocodeQuery } from '../geocoding/mapbox.js';
-import { isIrrelevantVenueName } from '../scrapers/utils.js';
+import { isIrrelevantVenueName, validateImageUrl } from '../scrapers/utils.js';
+import { DEFAULT_MARKET_SLUG, getMarket, isMarketSlug } from '../config/markets.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(__dirname, '../public');
@@ -23,14 +24,14 @@ const EVENT_COLUMNS = `
   source_url, source_name, source_fetched_at, source_updated_at, last_verified_at,
   review_status, confidence_score, completeness_score, notes,
   venues!inner(name, normalized_venue_name, address, address_line, city, region, postal_code, country,
-    latitude, longitude, neighborhood, venue_opening_hours, geocode_provider, geocode_confidence, geocoded_at)
+    latitude, longitude, neighborhood, venue_opening_hours, geocode_provider, geocode_confidence, geocoded_at, image_url)
 `;
 
 // Categories change only when new venues/events are scraped in (at most a
 // few times a day), so a short TTL cache saves a full-table scan on every
 // filter-bar render without meaningfully delaying new categories showing up.
 const CATEGORIES_CACHE_MS = 5 * 60 * 1000;
-let categoriesCache = null; // { at, data }
+let categoriesCache = null; // { [market]: { at, data } }
 
 // This service has so far only ever been called by the admin page it serves
 // itself (same origin) and by internal cron/CLI scripts using the
@@ -88,10 +89,15 @@ export function createServer() {
 
   app.use(express.static(PUBLIC));
 
-  // GeoJSON feed — only approved events inside NYC with coordinates
+  // GeoJSON feed — only approved events inside the requested market's
+  // bounds, with coordinates. ?market= defaults to 'nyc' so an existing
+  // caller that doesn't pass it sees exactly today's behavior, unchanged.
   app.get('/api/events', async (req, res) => {
     try {
-      const { category, is_free, from, to, status } = req.query;
+      const { category, is_free, from, to, status, market: marketParam } = req.query;
+
+      const market = isMarketSlug(marketParam) ? marketParam : DEFAULT_MARKET_SLUG;
+      const { coreBbox } = getMarket(market);
 
       // Allow ?status=candidate for local dev to ALSO preview pre-approval
       // events — but always include 'approved' too, otherwise approving an
@@ -106,10 +112,10 @@ export function createServer() {
         .eq('can_display', true)
         .not('venues.latitude', 'is', null)
         .not('venues.longitude', 'is', null)
-        .gte('venues.longitude', NYC.minLng)
-        .lte('venues.longitude', NYC.maxLng)
-        .gte('venues.latitude', NYC.minLat)
-        .lte('venues.latitude', NYC.maxLat)
+        .gte('venues.longitude', coreBbox.minLng)
+        .lte('venues.longitude', coreBbox.maxLng)
+        .gte('venues.latitude', coreBbox.minLat)
+        .lte('venues.latitude', coreBbox.maxLat)
         .order('start_time', { ascending: true });
 
       if (category) query = query.eq('category', category);
@@ -178,6 +184,7 @@ export function createServer() {
             geocode_provider:      e.venues.geocode_provider,
             geocode_confidence:    e.venues.geocode_confidence,
             geocoded_at:           e.venues.geocoded_at,
+            venue_image_url:       e.venues.image_url,
           },
         })),
       });
@@ -186,25 +193,31 @@ export function createServer() {
     }
   });
 
-  // Distinct categories for filter UI
+  // Distinct categories for filter UI. ?market= defaults to 'nyc', same as
+  // /api/events above. The cache is keyed by market so switching markets in
+  // the admin tool doesn't serve one market's category list under another's.
   app.get('/api/categories', async (req, res) => {
     try {
-      if (categoriesCache && Date.now() - categoriesCache.at < CATEGORIES_CACHE_MS) {
-        return res.json(categoriesCache.data);
+      const market = isMarketSlug(req.query.market) ? req.query.market : DEFAULT_MARKET_SLUG;
+
+      const cached = categoriesCache?.[market];
+      if (cached && Date.now() - cached.at < CATEGORIES_CACHE_MS) {
+        return res.json(cached.data);
       }
 
+      const { coreBbox } = getMarket(market);
       const { data, error } = await db
         .from('events')
         .select('category, venues!inner(longitude, latitude)')
         .not('category', 'is', null)
-        .gte('venues.longitude', NYC.minLng)
-        .lte('venues.longitude', NYC.maxLng)
-        .gte('venues.latitude', NYC.minLat)
-        .lte('venues.latitude', NYC.maxLat);
+        .gte('venues.longitude', coreBbox.minLng)
+        .lte('venues.longitude', coreBbox.maxLng)
+        .gte('venues.latitude', coreBbox.minLat)
+        .lte('venues.latitude', coreBbox.maxLat);
       if (error) throw error;
 
       const categories = [...new Set(data.map(r => r.category))].sort();
-      categoriesCache = { at: Date.now(), data: categories };
+      categoriesCache = { ...categoriesCache, [market]: { at: Date.now(), data: categories } };
       res.json(categories);
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -322,6 +335,12 @@ export function createServer() {
         return res.status(409).json({ error: 'draft already confirmed' });
       }
 
+      // The TikTok video's own cover image is a real photo of/at the venue
+      // (same provenance as Luma's host avatar -> venue_image_url) — gated
+      // through the same validateImageUrl() quality check every other
+      // scraper's image goes through before being trusted.
+      const imageUrl = await validateImageUrl(draft.raw_data?.thumbnailUrl ?? null);
+
       const row = {
         title: title ?? venue_name,
         description: description ?? null,
@@ -329,6 +348,8 @@ export function createServer() {
         venue_address: address,
         venue_city: venue_city ?? null,
         venue_region: venue_region ?? null,
+        venue_image_url: imageUrl,
+        image_url: imageUrl,
         // No venue_lat/venue_lng here deliberately — upsertVenue() treats
         // any coords a caller supplies as fully trusted (confidence 1.0),
         // which is right for a scraper's own ground-truth API coords but
@@ -360,9 +381,9 @@ export function createServer() {
       const mapboxToken = process.env.MAPBOX_TOKEN;
       if (mapboxToken) {
         try {
-          const { data: existing } = await db.from('venues').select('latitude, longitude').eq('id', venueId).single();
+          const { data: existing } = await db.from('venues').select('latitude, longitude, market').eq('id', venueId).single();
           if (existing?.latitude == null || existing?.longitude == null) {
-            const geocoded = await geocodeAddress(buildGeocodeQuery(venue_name, address), mapboxToken);
+            const geocoded = await geocodeAddress(buildGeocodeQuery(venue_name, address), mapboxToken, existing?.market ?? DEFAULT_MARKET_SLUG);
             if (geocoded) {
               await db.rpc('set_venue_geocode', {
                 p_venue_id: venueId,

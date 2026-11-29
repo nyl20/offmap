@@ -15,6 +15,7 @@ import { extractWithLargeLLM } from './extract/llmLarge.js';
 import { scoreExtraction, passesConfidenceBar, rejectedOnlyForStaleDates } from './validate.js';
 import { hashPlainText } from './contentHash.js';
 import { findAddressInText, findSiteNameFromTitle } from './extract/siteAddress.js';
+import { extractPageImageCandidate, validateImageUrl } from '../utils.js';
 
 // Reason codes that do NOT count against a source's consecutive_failure_count
 // — they reflect a pipeline limitation or a quality signal, not the source
@@ -196,6 +197,21 @@ export async function processSource(sourceRow, { llmBudget = { used: 0, max: 100
       detectionTier = 'llm_small';
     }
     renderMode = 'http';
+  }
+
+  // Page-level og:image/JSON-LD fallback for any row that still has no
+  // image_url of its own — most load-bearing for the LLM tiers just above
+  // (extract/llmSmall.js, llmLarge.js read trimmed plain text and never see
+  // an <img> tag at all), but harmless to apply after Tier 1 too. One shared
+  // page-level image across every such row from this page — strongest when
+  // the page is a single organizer's own event page (the common case for an
+  // onboarded genericurl source), weaker but never negative when a page
+  // lists several distinct events.
+  if (scored?.rows?.some(r => !r.image_url)) {
+    const pageImage = await validateImageUrl(extractPageImageCandidate(html));
+    if (pageImage) {
+      scored = { ...scored, rows: scored.rows.map(r => (r.image_url ? r : { ...r, image_url: pageImage })) };
+    }
   }
 
   if (!scored || !scored.rows.length) {

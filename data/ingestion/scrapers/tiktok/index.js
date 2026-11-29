@@ -4,6 +4,7 @@ import { fetchComments } from './fetchComments.js';
 import { extractEvent } from './parseEvent.js';
 import { geocodeAddress, buildGeocodeQuery } from '../../geocoding/mapbox.js';
 import { classify, CATEGORIES } from '../classify.js';
+import { DEFAULT_MARKET_SLUG } from '../../config/markets.js';
 
 /**
  * Runs the full TikTok "paste a link" extraction pipeline for one URL:
@@ -43,7 +44,10 @@ export async function extractTikTokImport(inputUrl) {
     try {
       const token = process.env.MAPBOX_TOKEN;
       if (token) {
-        const result = await geocodeAddress(buildGeocodeQuery(venueName, locationText), token);
+        // TikTok import has no market selection UI yet — defaults to NYC,
+        // unchanged from today's behavior. Out of scope for the Metro
+        // Detroit expansion (see offmap's market expansion plan).
+        const result = await geocodeAddress(buildGeocodeQuery(venueName, locationText), token, DEFAULT_MARKET_SLUG);
         if (result) {
           lat = result.latitude;
           lng = result.longitude;
@@ -88,6 +92,11 @@ export async function extractTikTokImport(inputUrl) {
       poi: post.poi,
       comments,
       fetchSource: post.source,
+      // Preserved here (not just in the top-level result) so confirm's
+      // draft.raw_data lookup can still recover it — preview's response is
+      // the only other place this ever appears, and that's long gone by
+      // the time a human reviews and confirms the draft.
+      thumbnailUrl: post.thumbnailUrl,
     },
     extractedFields: {
       venue_name: extracted.venue_name,

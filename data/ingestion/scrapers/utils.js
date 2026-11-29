@@ -1,3 +1,5 @@
+import { load } from 'cheerio';
+
 const MONTHS = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
   jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
@@ -287,4 +289,172 @@ export function isIrrelevantVenueName(name) {
   const text = String(name ?? '').trim();
   if (!text) return false;
   return IRRELEVANT_VENUE_NAME_PATTERNS.some(pattern => pattern.test(text));
+}
+
+// Several scrapers (nycparks.js, moma.js, timeout.js, bbg.js) extract an
+// image by grabbing the first <img>/img[srcset] in a page or tile, with no
+// awareness of what that element actually is — a nav logo, a share/social
+// icon, or an ADA accessibility icon, all of which happen to be the first
+// <img> on some source pages. This is a cheap, synchronous first pass on the
+// URL itself, same spirit as isIrrelevantVenueName above.
+//
+// `\b` treats underscore and digits as "word" characters, so `\blogo\b`
+// misses exactly the filenames this needs to catch most —
+// "lunchrunners_logo1.png" has no boundary on either side of "logo" (an
+// underscore before it, a digit after) and silently passes through. Using
+// (?<![a-z])...(?![a-z]) instead — only an adjacent LETTER blocks the match,
+// so "catalogo"/"iconic" are still correctly left alone — catches that case.
+// This is safe to do for every keyword below EXCEPT "ada": every letter in
+// "ada" is also a valid lowercase hex digit (a, d), so inside any hex-looking
+// token (CDN cache-busting hashes and signed-URL signatures are common —
+// confirmed in production: an Eventbrite image URL's `s=...` signature
+// param contains "ada" by pure chance) the lenient boundary matches it
+// coincidentally. "ada" alone keeps the strict \b boundary — true word
+// boundaries can't appear mid-hash since hex strings have no non-word
+// characters in them to begin with. accessib(le|ility)/wheelchair stay
+// lenient: both contain letters outside a-f, so a pure-hex collision is
+// structurally impossible for them.
+//
+// nav/header/footer as a chrome-detection signal was tried and removed: a
+// CMS's own "header image" field is frequently just its name for "the
+// photo featured at the top of this page" (a real, often large photo), not
+// a nav/chrome graphic — confirmed flagging The High Line's official
+// S3-hosted hero photo (filename "overview_header_iwan_baan.jpg", a real
+// architectural photo credited to photographer Iwan Baan) as if it were
+// site navigation. Too high a false-positive rate for a keyword list meant
+// to be near-zero-false-positive (see isIrrelevantVenueName's doc comment
+// for the same design principle) — the dimension check below is what
+// should catch an actually-tiny nav icon.
+// Even the lenient (?<![a-z])...(?![a-z]) boundary above still misses a lot
+// of real-world asset filenames: "TUMlogo1200socialthumb.png" has a letter
+// ("M") immediately before "logo", "bpmmLogo-without-text-120px-tall.png"
+// has one too, "NEWLOGO.png" has one on both sides (an all-caps acronym
+// glued to an all-caps keyword) — all three are genuine logos a backfill
+// pass still found by image_url after the lenient check above cleared
+// everything it could catch (confirmed empirically — not a single false
+// positive like "catalogo"/"iconic"/"falcon"/"beacon" exists anywhere in
+// the actual venues/events image_url data, despite checking). So for these
+// specific keywords, plain substring matching — no boundary at all — is
+// the better-calibrated choice: the false-positive risk is theoretical and
+// unobserved, while the missed-logo cost above was real and already
+// happened. "ada" is the one exception that keeps a strict \b (see below).
+const IRRELEVANT_IMAGE_URL_PATTERNS = [
+  /logo|icon|favicon|sprite|avatar|placeholder|badge|thumb-default/i,
+  /\bada\b/i,
+  /accessib(le|ility)|wheelchair/i,
+];
+
+/**
+ * True when an image URL's path structurally indicates it's a logo, icon,
+ * nav/chrome graphic, or accessibility badge rather than an actual photo —
+ * the same kind of asset a naive "grab the first <img> on the page"
+ * extraction (nycparks.js, moma.js, timeout.js, bbg.js) is prone to pick up.
+ */
+export function isIrrelevantImageUrl(url) {
+  const text = String(url ?? '').trim();
+  if (!text) return false;
+  return IRRELEVANT_IMAGE_URL_PATTERNS.some(pattern => pattern.test(text));
+}
+
+// Icons/logos that dodge the keyword filter above are almost always small in
+// BOTH dimensions (a 96x96 avatar, a 120px-tall logo) — real event/venue
+// photography is never this tiny on its longer edge. Checking only the
+// longer edge (rather than rejecting if *either* edge is small) matters
+// because platforms like Eventbrite deliberately serve intentionally
+// wide/short crops for listing thumbnails (e.g. 512x200 via their CDN's own
+// `h=200&w=512` resize params) — a real, sharp photo that a naive "reject if
+// either axis < 300" check was wrongly flagging as "too small" (confirmed:
+// img.evbuc.com URLs probe at exactly 512x200 and are legitimate JPEGs).
+const MIN_IMAGE_DIMENSION_PX = 200;
+const PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * Probes an image URL's actual pixel dimensions without downloading the
+ * full file (probe-image-size reads only the header bytes it needs). Returns
+ * true only when the probe succeeds AND both dimensions come back below
+ * MIN_IMAGE_DIMENSION_PX — i.e. confirmed small on every axis, not just a
+ * deliberately cropped thumbnail.
+ *
+ * A probe failure (network error, timeout, non-2xx) is NOT treated as "too
+ * small" — it fails OPEN, passing the url through unless the keyword filter
+ * already caught it. Confirmed in production: Firebase Storage (Partiful's
+ * image host) 403s probe-image-size's request for every single partiful.com
+ * event photo, which would otherwise have mass-nulled an entire source's
+ * real images on every probe-layer hiccup. The keyword filter in
+ * isIrrelevantImageUrl remains the first line of defense; this dimension
+ * check is a secondary catch for images reachable over plain HTTP, not a
+ * gate every image must pass to be trusted.
+ */
+export async function isImageTooSmall(url) {
+  const text = String(url ?? '').trim();
+  if (!text) return true;
+
+  try {
+    const probe = (await import('probe-image-size')).default;
+    // probe-image-size's HTTP fetch is needle-based, not fetch/AbortController
+    // — these are needle's own timeout knobs (see http.js defaults).
+    const { width, height } = await probe(text, {
+      open_timeout: PROBE_TIMEOUT_MS,
+      response_timeout: PROBE_TIMEOUT_MS,
+      read_timeout: PROBE_TIMEOUT_MS,
+    });
+    return width < MIN_IMAGE_DIMENSION_PX && height < MIN_IMAGE_DIMENSION_PX;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Full image-quality gate for a scraped image_url: rejects logo/icon/nav
+ * URLs by keyword, then rejects anything too small to be real photography.
+ * Returns the url unchanged if it passes, otherwise null. Used in place of
+ * ever overwriting a bad image_url — see runner.js and enrichVenue.js.
+ */
+export async function validateImageUrl(url) {
+  if (!url) return null;
+  if (isIrrelevantImageUrl(url)) return null;
+  if (await isImageTooSmall(url)) return null;
+  return url;
+}
+
+/**
+ * Best-effort page-level image lookup for pages with no per-event image
+ * field at all — specifically the genericurl LLM tiers (extract/llmSmall.js,
+ * llmLarge.js), which read trimmed plain text and never see an <img> tag.
+ * Tries JSON-LD's `image` field first (same shape genericurl/extract/
+ * deterministic.js already reads per-event: a string, an ImageObject, or the
+ * first element of an array — structured markup is trusted at face value,
+ * same assumption deterministic.js's own comment makes), then falls back to
+ * the og:image/twitter:image meta tags every platform publishes specifically
+ * to be reused by an external viewer. No relevance check against anything —
+ * unlike enrichVenue.js's venue-name check, there's no "this page should be
+ * about X" to verify against here. Returns a raw candidate or null; callers
+ * still run it through validateImageUrl().
+ */
+export function extractPageImageCandidate(html) {
+  const $ = load(html);
+
+  let jsonLdImage = null;
+  $('script[type="application/ld+json"]').each((_, el) => {
+    if (jsonLdImage) return;
+    let data;
+    try { data = JSON.parse($(el).contents().text()); } catch { return; }
+
+    const nodes = Array.isArray(data) ? data : (Array.isArray(data?.['@graph']) ? data['@graph'] : [data]);
+    for (const node of nodes) {
+      const img = node?.image;
+      if (!img) continue;
+      if (typeof img === 'string') jsonLdImage = img;
+      else if (img.url) jsonLdImage = img.url;
+      else if (Array.isArray(img) && img[0]) jsonLdImage = typeof img[0] === 'string' ? img[0] : (img[0]?.url ?? null);
+      if (jsonLdImage) break;
+    }
+  });
+  if (jsonLdImage) return jsonLdImage;
+
+  return (
+    $('meta[property="og:image"]').attr('content')
+    ?? $('meta[name="twitter:image"]').attr('content')
+    ?? null
+  );
 }
