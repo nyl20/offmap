@@ -236,7 +236,7 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
         // falls back to start_time for the common case of a one-time event
         // with no end_time, where start and "over" are the same moment. Kept
         // in sync with purge_past_events() in
-        // supabase/migrations/20261014000000_fix_purge_past_events_end_time.sql,
+        // supabase/migrations_archive/20261014000000_fix_purge_past_events_end_time.sql,
         // which re-checks the same condition hourly after insert.
         if (new Date(row.end_time ?? row.start_time) < new Date()) {
           summary.skipped++;

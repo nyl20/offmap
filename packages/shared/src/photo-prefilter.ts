@@ -3,7 +3,7 @@
 // (data/ingestion/scrapers/utils.js), adapted for locally-decoded bytes
 // instead of a remote URL probe. This is the "automated pre-filter" half of
 // reviews/photos' auto-publish-and-moderate-reactively approach (see
-// supabase/migrations/20261201000000_add_reviews_and_photos.sql) — it
+// supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql) — it
 // blocks an upload before any Storage/DB write happens, but it is not a
 // security boundary: the Storage bucket's own file_size_limit/
 // allowed_mime_types and Storage RLS are the real backstops.
@@ -22,7 +22,7 @@ const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 // files all running HEIC decode + resize/compress + a Storage write +
 // insertPhoto in one go. 10 is a guess with no empirical basis (same
 // caveat as the report threshold and bucket size cap in
-// supabase/migrations/20261201000000_add_reviews_and_photos.sql) — plenty
+// supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql) — plenty
 // for "share a few pics from tonight," not enough to be a meaningful dump.
 export const MAX_PHOTOS_PER_UPLOAD = 10;
 

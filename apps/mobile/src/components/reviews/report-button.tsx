@@ -18,7 +18,7 @@ type ReportButtonProps = { reviewId?: number; photoId?: number; photoCommentId?:
 
 // Same reactive-moderation posture as the web ReportButton — three reports
 // on the same target auto-hides it (apply_report_threshold() in
-// supabase/migrations/20261201000000_add_reviews_and_photos.sql and
+// supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql and
 // 20261202000000_add_photo_social_and_been_there.sql).
 export function ReportButton({ reviewId, photoId, photoCommentId }: ReportButtonProps) {
   const { user } = useAuth();

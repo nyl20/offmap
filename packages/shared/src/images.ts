@@ -1,7 +1,7 @@
 // A venue/event's displayable image: its own scraper-sourced image_url
 // always wins when present; community_image_path (a bucket-relative
 // Storage path, kept current by a trigger — see
-// supabase/migrations/20261201000000_add_reviews_and_photos.sql) is the
+// supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql) is the
 // fallback once someone uploads a photo. Takes supabaseUrl explicitly
 // rather than reading it from env — this package is used by both apps/web
 // (NEXT_PUBLIC_SUPABASE_URL) and apps/mobile (a different env mechanism

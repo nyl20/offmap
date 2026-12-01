@@ -1,6 +1,6 @@
 -- Ongoing manual review workflow for low-confidence cross-name venue
 -- duplicate candidates — populated every scrape by
--- queue_low_confidence_venue_duplicates() (see migrations/
+-- queue_low_confidence_venue_duplicates() (see migrations_archive/
 -- 20260802000000_add_venue_cross_name_dedup.sql). High-confidence pairs
 -- (same website domain, or one name containing the other within 75m) are
 -- auto-merged by merge_cross_name_duplicate_venues() and never reach this

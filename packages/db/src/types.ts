@@ -1,7 +1,7 @@
-// Hand-written row types matching the live schema in supabase/migrations.
+// Hand-written row types matching the live schema in supabase/migrations_archive.
 // No `supabase gen types typescript` yet — no Supabase CLI project link exists
 // in this repo. Re-generate from the CLI once one does; until then keep these
-// in sync with supabase/migrations/20260621000000_init_schema.sql,
+// in sync with supabase/migrations_archive/20260621000000_init_schema.sql,
 // 20260626000000_add_categories.sql, 20260626110000_add_venue_permanence.sql,
 // 20260703000000_add_venue_enrichment_fields.sql,
 // 20261002000000_add_is_featured.sql,
@@ -120,7 +120,7 @@ export type SavedVenueRow = {
 };
 
 // ======================================================= reviews/photos ====
-// See supabase/migrations/20261201000000_add_reviews_and_photos.sql.
+// See supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql.
 // Exactly one of venue_id/event_id is set on both row types (enforced by a
 // check constraint, not expressed in these TS types).
 
@@ -159,7 +159,7 @@ export type PhotoWithUploaderRow = PhotoRow & {
 };
 
 // ========================================= photo likes/comments ====
-// See supabase/migrations/20261202000000_add_photo_social_and_been_there.sql.
+// See supabase/migrations_archive/20261202000000_add_photo_social_and_been_there.sql.
 
 export type PhotoCommentRow = {
   id: number;
@@ -175,7 +175,7 @@ export type PhotoCommentWithAuthorRow = PhotoCommentRow & {
 };
 
 // ===================================================== been there ====
-// See supabase/migrations/20261202000000_add_photo_social_and_been_there.sql.
+// See supabase/migrations_archive/20261202000000_add_photo_social_and_been_there.sql.
 // A separate marker from saved_venues/saved_events, not a variant of it.
 
 export type BeenVenueRow = {
@@ -191,7 +191,7 @@ export type BeenEventRow = {
 };
 
 // ================================================= feedback board ====
-// See supabase/migrations/20261201020000_add_feedback_board.sql.
+// See supabase/migrations_archive/20261201020000_add_feedback_board.sql.
 
 export type FeedbackKind = 'feature' | 'bug';
 export type FeedbackVisibility = 'public' | 'dev_only';

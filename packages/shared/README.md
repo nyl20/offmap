@@ -3,7 +3,7 @@
 Shared TypeScript-only code for OFFMAP apps.
 
 - `src/categories.ts` — the 12-value category vocabulary (mirrors the DB CHECK
-  constraint in `supabase/migrations/20260626000000_add_categories.sql`), plus
+  constraint in `supabase/migrations_archive/20260626000000_add_categories.sql`), plus
   per-category accent color + icon metadata driving chips/pins/tiles.
 - `src/tokens.ts` — design tokens (`Colors`, `Palette`, `Fonts`, `Spacing`,
   `Radii`) for the website's dark-navy aesthetic, in the same `as const` shape

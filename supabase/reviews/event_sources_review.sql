@@ -1,5 +1,5 @@
 -- Manual review workflow for the generic-URL event source registry
--- (event_sources, see migrations/20260828000000_add_event_sources.sql).
+-- (event_sources, see migrations_archive/20260828000000_add_event_sources.sql).
 -- recompute_source_health() only ever moves a source toward 'quiet' or
 -- 'broken' automatically — promoting a freshly onboarded 'candidate' to
 -- 'active', or moving anything to the terminal 'disabled' state, is always

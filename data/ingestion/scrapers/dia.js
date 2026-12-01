@@ -129,7 +129,7 @@ function extractRows($) {
       // their own `venue_*` names (db/funnel.js), and without at least one
       // of them a non-permanent venue's can_display gate never passes
       // regardless of coordinates; see
-      // supabase/migrations/20260804000000_fix_venue_can_display_permanent_bypass.sql.
+      // supabase/migrations_archive/20260804000000_fix_venue_can_display_permanent_bypass.sql.
       // Hardcoded rather than fetched from dia.org's own homepage: that's
       // behind the same Cloudflare wall this file already works around for
       // /events, and a second Apify render just for a hero image/blurb

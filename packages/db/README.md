@@ -3,7 +3,7 @@
 Shared database-facing TypeScript for OFFMAP.
 
 - `src/types.ts` — hand-written row types (`VenueRow`, `EventRow`, `EventWithVenueRow`)
-  matching the live schema in `supabase/migrations`. No Supabase CLI project link
+  matching the live schema in `supabase/migrations_archive` and `supabase/migrations`. No Supabase CLI project link
   exists yet for `supabase gen types typescript` — once one does, prefer generating
   these instead of hand-maintaining them.
 - `src/queries.ts` — query functions (`getUpcomingEvents`, `getEventById`, `getVenues`,

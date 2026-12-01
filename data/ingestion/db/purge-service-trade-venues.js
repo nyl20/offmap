@@ -38,7 +38,7 @@ const NAME_PATTERN = TRADE_KEYWORDS.join('|');
 const PAGE_SIZE = 1000;
 
 /**
- * True for the exact pattern recompute_venue_can_display() (migrations/
+ * True for the exact pattern recompute_venue_can_display() (migrations_archive/
  * 20260803000000_tighten_venue_can_display.sql) excludes from display: an
  * OSM-sourced venue whose only category is the generic 'Arts & Crafts'/
  * 'Shopping' alias with no sub-category. Shared with db/enrich-venues.js —
@@ -104,7 +104,7 @@ export async function findServiceTradeVenues(db) {
  * sub_categories) matched real businesses with real websites (a watch
  * repair shop's own site, a pest control company's own site) just as often
  * as it matched genuine craft/shop venues, and having a website said
- * nothing about which. See migrations/20260803000000_tighten_venue_can_display.sql
+ * nothing about which. See migrations_archive/20260803000000_tighten_venue_can_display.sql
  * for the actual fix: local-spots.js now tags every currently-allowlisted
  * OSM match with a SPECIFIC sub-category (Pottery, Books, Vintage, etc), so
  * a row landing here — after a fresh `npm run scrape:venues` run, which

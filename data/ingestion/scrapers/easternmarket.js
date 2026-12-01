@@ -61,7 +61,7 @@ function mapRow(event, venueImageUrl) {
     // Venue-level enrichment fields (distinct from the event-level fields
     // below) — without at least one of these, upsert_venue's can_display
     // gate can never pass for a brand-new (non-permanent) venue; see
-    // supabase/migrations/20260804000000_fix_venue_can_display_permanent_bypass.sql.
+    // supabase/migrations_archive/20260804000000_fix_venue_can_display_permanent_bypass.sql.
     // Applied uniformly across every row (not just the main "Eastern
     // Market" venue_name) since the sub-venues this feed also produces
     // (e.g. "Eastern Market, Shed 5") are the same place in practice.

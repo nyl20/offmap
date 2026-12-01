@@ -2,6 +2,7 @@
 
 Supabase project files live here.
 
-- `migrations/`: SQL migrations managed by the Supabase CLI
+- `migrations/`: new SQL migrations, not yet applied
+- `migrations_archive/`: migrations already applied (run these first when setting up a new database)
 - `functions/`: Edge Functions
 - `seed.sql`: local seed data

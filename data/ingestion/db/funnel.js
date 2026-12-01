@@ -186,7 +186,7 @@ export async function recomputeVenueCanDisplay(db) {
 }
 
 // Promotes venues to is_permanent=true once they've accumulated enough real
-// event history (see supabase/migrations/20261006000000_add_dynamic_venue_permanence.sql).
+// event history (see supabase/migrations_archive/20261006000000_add_dynamic_venue_permanence.sql).
 // Must run before recomputeVenueCanDisplay, which reads is_permanent.
 export async function recomputeVenuePermanence(db) {
   const { data, error } = await db.rpc('recompute_venue_permanence');

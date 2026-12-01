@@ -24,7 +24,7 @@ import type {
 // consuming app (apps/web today, apps/mobile potentially later) while the
 // query logic is shared. RLS already scopes reads correctly (venues and
 // events are both restricted to can_display=true) — see
-// supabase/migrations/20260621000000_init_schema.sql and
+// supabase/migrations_archive/20260621000000_init_schema.sql and
 // 20260801000000_add_venue_can_display.sql — so no extra filtering is
 // needed here beyond what each query is actually asking for.
 
@@ -296,7 +296,7 @@ export type GetNearbyEventsOptions = {
 };
 
 // Calls the existing nearby_events(lat, lng, radius_meters, starts_after) SQL
-// RPC (supabase/migrations/20260621000000_init_schema.sql) rather than
+// RPC (supabase/migrations_archive/20260621000000_init_schema.sql) rather than
 // hand-rolling a bounding-box query — it's already public-callable and
 // internally filters can_display. Returns bare event rows (setof events, no
 // venue join); callers with an already-loaded venues list (e.g. Discover,
@@ -319,7 +319,7 @@ export async function getNearbyEvents(
 // =========================================================== profiles ====
 // Unlike venues/events, these are user-scoped — RLS restricts reads to
 // "public read access to profiles" and writes to auth.uid() = id (see
-// supabase/migrations/20260621000000_init_schema.sql), so callers must pass
+// supabase/migrations_archive/20260621000000_init_schema.sql), so callers must pass
 // a SupabaseClient carrying the signed-in user's session, not the anon
 // client used for public venue/event reads.
 
@@ -342,7 +342,7 @@ export async function updateProfile(
 // ============================================ community_submissions ====
 // User-submitted "add an event/place" leads (mobile's "+" tab, web's
 // /suggest page) — a staging table, not a direct write to venues/events;
-// see supabase/migrations/20261118030000_add_community_submissions.sql.
+// see supabase/migrations_archive/20261118030000_add_community_submissions.sql.
 // RLS restricts insert/select to auth.uid() = submitted_by_user_id, so
 // supabase here must carry the signed-in user's session.
 
@@ -463,7 +463,7 @@ export async function unsaveVenue(supabase: SupabaseClient, userId: string, venu
 }
 
 // =========================================================== reviews ====
-// See supabase/migrations/20261201000000_add_reviews_and_photos.sql. Reads
+// See supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql. Reads
 // are public (RLS: not is_hidden OR auth.uid() = author_id); writes require
 // an authenticated client — auto-publish, no approval queue.
 
@@ -630,7 +630,7 @@ export async function reportContent(supabase: SupabaseClient, input: ReportConte
 }
 
 // ============================================== feedback board ====
-// See supabase/migrations/20261201020000_add_feedback_board.sql. Board
+// See supabase/migrations_archive/20261201020000_add_feedback_board.sql. Board
 // reads are public for visibility='public' rows (RLS also folds in the
 // caller's own dev_only/hidden rows when signed in); writes require an
 // authenticated client.
@@ -807,7 +807,7 @@ export async function removeFeedbackVote(supabase: SupabaseClient, userId: strin
 }
 
 // ======================================================= photo_likes ====
-// See supabase/migrations/20261202000000_add_photo_social_and_been_there.sql.
+// See supabase/migrations_archive/20261202000000_add_photo_social_and_been_there.sql.
 // Same shape as feedback_votes above — a toggle whose mere row existence is
 // the like; venue_event_photos.like_count is the only aggregate ever read.
 
@@ -872,7 +872,7 @@ export async function deletePhotoComment(supabase: SupabaseClient, commentId: nu
 }
 
 // ======================================================== been there ====
-// See supabase/migrations/20261202000000_add_photo_social_and_been_there.sql.
+// See supabase/migrations_archive/20261202000000_add_photo_social_and_been_there.sql.
 // A separate marker from saved_venues/saved_events — same owner-CRUD RLS
 // shape and the same exact query shape, just a different table/meaning.
 

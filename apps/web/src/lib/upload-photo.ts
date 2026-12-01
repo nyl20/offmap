@@ -143,7 +143,7 @@ export async function uploadPhotos(
 // path on community_submissions.image_storage_path, same shape as
 // uploadFeedbackPhoto below (and for the same reason: no venue/event id
 // exists yet to key a venue_event_photos row off of — see
-// supabase/migrations/20261202010000_add_community_submission_photo.sql).
+// supabase/migrations_archive/20261202010000_add_community_submission_photo.sql).
 export async function uploadSubmissionPhoto(
   supabase: SupabaseClient,
   file: File,
@@ -182,7 +182,7 @@ export async function uploadSubmissionPhoto(
 // Feedback posts store their (at most one) image as a bare storage path on
 // feedback_posts.image_path, not a venue_event_photos row — so this returns
 // the path itself rather than calling insertPhoto. See
-// supabase/migrations/20261201020000_add_feedback_board.sql.
+// supabase/migrations_archive/20261201020000_add_feedback_board.sql.
 export async function uploadFeedbackPhoto(
   supabase: SupabaseClient,
   file: File,

@@ -34,7 +34,7 @@ export async function enrichVenuesFromWebsite(db, { concurrency = CONCURRENCY } 
   if (error) throw new Error(`fetching enrichment-pending venues failed: ${error.message}`);
 
   // Skip presumptively-stale OSM craft/shop rows entirely — they can never
-  // pass recompute_venue_can_display() (see migrations/
+  // pass recompute_venue_can_display() (see migrations_archive/
   // 20260803000000_tighten_venue_can_display.sql) regardless of what this
   // scrapes, so enriching them is pure waste, and risks pulling untrusted
   // content from an arbitrary (sometimes compromised) third-party website

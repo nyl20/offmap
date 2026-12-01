@@ -19,7 +19,7 @@ const REASONS: { value: 'spam' | 'offensive' | 'not_relevant' | 'other'; label: 
 type ReportButtonProps = { reviewId?: number; photoId?: number; photoCommentId?: number };
 
 // Three reports on the same target auto-hides it (apply_report_threshold()
-// in supabase/migrations/20261201000000_add_reviews_and_photos.sql and
+// in supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql and
 // 20261202000000_add_photo_social_and_been_there.sql) — this button doesn't
 // know or show that count, it just records the user's report.
 export function ReportButton({ reviewId, photoId, photoCommentId }: ReportButtonProps) {

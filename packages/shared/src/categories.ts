@@ -1,6 +1,6 @@
 // The 12-value vocabulary below is copy-pasted verbatim (not retyped) from
 // the CHECK constraints in
-// supabase/migrations/20260626000000_add_categories.sql
+// supabase/migrations_archive/20260626000000_add_categories.sql
 // (`events_categories_vocab` / `venues_categories_vocab`). Both `events` and
 // `venues` rows are schema-enforced to only ever contain these values —
 // treat this file as derived from the DB constraint, not the other way

@@ -1,7 +1,7 @@
 // Centralized two-level category classification for events and venues.
 //
 // `categories` is a controlled vocabulary — schema-enforced via a CHECK
-// constraint (offmap/supabase/migrations/20260626000000_add_categories.sql).
+// constraint (offmap/supabase/migrations_archive/20260626000000_add_categories.sql).
 // CATEGORIES below must stay in sync with that constraint.
 //
 // `sub_categories` is intentionally freeform: add a rule to RULES/HARD_RULES

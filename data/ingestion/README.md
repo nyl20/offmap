@@ -21,16 +21,16 @@ Scrapers / CSV intake
 3. **Review** — events from low-confidence sources land in `needs_review` status and don't appear on the map until approved via `POST /api/events/:id/status`.
 4. **Serve** — `npm run serve` starts the Express server and map at `http://localhost:3000`.
 
-The backend talks to Supabase over its HTTPS Data API (`@supabase/supabase-js`), not a raw Postgres connection — Supabase's direct-connection host is IPv6-only, which made it unreachable from some networks. Anything beyond a plain insert/update/select (COALESCE-based venue enrichment, PostGIS point construction, the set-based `can_display`/duplicate-group recompute) is implemented as a Postgres function in `offmap/supabase/migrations/` and called via `.rpc(...)`, restricted to `service_role` so the public anon key can't invoke them.
+The backend talks to Supabase over its HTTPS Data API (`@supabase/supabase-js`), not a raw Postgres connection — Supabase's direct-connection host is IPv6-only, which made it unreachable from some networks. Anything beyond a plain insert/update/select (COALESCE-based venue enrichment, PostGIS point construction, the set-based `can_display`/duplicate-group recompute) is implemented as a Postgres function (see `offmap/supabase/migrations_archive/` and `migrations/`) and called via `.rpc(...)`, restricted to `service_role` so the public anon key can't invoke them.
 
 ---
 
 ## Setup
 
 1. Create a Supabase project, then in its **SQL Editor** run, in order:
-   - `offmap/supabase/migrations/20260621000000_init_schema.sql` — tables, indexes, RLS, `nearby_events`
-   - `offmap/supabase/migrations/20260621000001_funnel_functions.sql` — the RPCs the backend writes through
-   - every other file in `offmap/supabase/migrations/`, in filename (date) order — includes `20260828000000_add_event_sources.sql`, required before `npm run onboard-source` or `npm run scrape:genericurl` will work
+   - `offmap/supabase/migrations_archive/20260621000000_init_schema.sql` — tables, indexes, RLS, `nearby_events`
+   - `offmap/supabase/migrations_archive/20260621000001_funnel_functions.sql` — the RPCs the backend writes through
+   - every other file in `offmap/supabase/migrations_archive/`, then any in `offmap/supabase/migrations/`, in filename (date) order — includes `20260828000000_add_event_sources.sql`, required before `npm run onboard-source` or `npm run scrape:genericurl` will work
 2. Copy `.env` and fill in your tokens (see [Environment variables](#environment-variables)), including `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` from Project Settings → API.
 3. `npm install`
 4. (Optional) `npm run migrate-sqlite` — one-time backfill if you have an existing `data/events.db` from before this moved to Supabase.
@@ -83,7 +83,7 @@ Pass `--skip-geocode` to any scrape command to skip the Mapbox geocoding and rec
 
 ## Database (Supabase)
 
-Schema lives in `offmap/supabase/migrations/`, not in this app — it's shared with the future `offmap` mobile app. Highlights vs. the old SQLite schema:
+Schema lives in `offmap/supabase/migrations_archive/` (applied) and `migrations/` (new), not in this app — it's shared with the future `offmap` mobile app. Highlights vs. the old SQLite schema:
 
 - `venues.location` is a `geography(point, 4326)` (PostGIS) instead of bare `latitude`/`longitude` columns. `latitude`/`longitude` still exist as generated columns (`ST_Y`/`ST_X`) so existing query code didn't need to change.
 - `events.tags` is a native `text[]` instead of JSON-encoded text.

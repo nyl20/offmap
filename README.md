@@ -18,7 +18,8 @@ data/
   ingestion/       Node.js scraping/API ingestion pipeline
 
 supabase/
-  migrations/      Supabase SQL migrations
+  migrations/      New Supabase SQL migrations
+  migrations_archive/  Applied migrations
   seed.sql         Local seed data
 ```
 
