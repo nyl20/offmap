@@ -2,8 +2,6 @@ import { getDb } from './supabase.js';
 import { enrichVenue } from '../scrapers/local-spots/enrichVenue.js';
 import { isGenericOsmCraftShopVenue } from './purge-service-trade-venues.js';
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
 // enrichVenue() (scrapers/local-spots/enrichVenue.js) scrapes JSON-LD/OG tags
 // off any website — it's already source-agnostic, but until now was only
 // ever invoked inline during local-spots.js's own scrape. This reuses it as
@@ -11,12 +9,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // gaps in description/phone/hours/image, regardless of which scraper (or the
 // curated-landmark seed) produced the row.
 //
-// 1500ms delay reuses local-spots.js's existing rate-limit for this exact
-// concern — scraping arbitrary third-party venue websites, a much stricter
-// budget than Mapbox's API (see geocoding/mapbox.js's 200ms default, a
-// different service with a much higher rate limit). Keep these two rates
-// distinct rather than collapsing them.
-export async function enrichVenuesFromWebsite(db, { delayMs = 1500 } = {}) {
+// Bounded concurrency rather than local-spots.js's original one-at-a-time +
+// 1500ms delay: that rate limit made sense there (one source, scraped as a
+// batch off the back of a single feed), but here every row is a different
+// venue's own distinct domain, so there's no shared host to be polite to —
+// serial processing just means waiting out backlog size x per-request
+// latency for no benefit. Verified live: with several hundred venues
+// pending and the serial version, this stage alone could run 15-20+
+// minutes, during which an interrupted/killed/timed-out process (confirmed
+// happening in practice) skips every maintenance stage after it in
+// runner.js (duplicate-venue merging, completeness scoring, the
+// can_display gate) — a growing backlog made that risk worse over time, not
+// better. A small fixed concurrency still caps how many requests are ever
+// in flight at once (no burst against this process's own resources),
+// without the serial wait being proportional to backlog size at all.
+const CONCURRENCY = 8;
+
+export async function enrichVenuesFromWebsite(db, { concurrency = CONCURRENCY } = {}) {
   const { data: candidates, error } = await db
     .from('venues')
     .select('id, name, website_url, description, phone, venue_opening_hours, image_url, geocode_provider, categories, sub_categories')
@@ -38,8 +47,14 @@ export async function enrichVenuesFromWebsite(db, { delayMs = 1500 } = {}) {
 
   const summary = { enriched: 0, skipped: 0 };
 
-  for (let i = 0; i < pending.length; i++) {
-    const venue = pending[i];
+  // One venue's own failure — including enrichVenue() itself, which already
+  // catches everything internally and returns an empty result, so the real
+  // risk here is the DB update below — must never abort the other venues'
+  // turn in the pool, let alone the whole pipeline run after this stage.
+  // Previously an update error was thrown straight out of the loop, which
+  // (since this call wasn't wrapped the way every later runner.js stage is
+  // via runStage()) could take the rest of that night's run down with it.
+  async function processVenue(venue) {
     const extra = await enrichVenue(venue.website_url, venue.name);
 
     const patch = {};
@@ -48,17 +63,35 @@ export async function enrichVenuesFromWebsite(db, { delayMs = 1500 } = {}) {
     if (!venue.venue_opening_hours && extra.opening_hours) patch.venue_opening_hours = extra.opening_hours;
     if (!venue.image_url && extra.image_url) patch.image_url = extra.image_url;
 
-    if (Object.keys(patch).length) {
-      const { error: updateError } = await db.from('venues').update(patch).eq('id', venue.id);
-      if (updateError) throw new Error(updateError.message);
-      console.log(`[enrich] ✓ venue ${venue.id} "${venue.name}" → ${JSON.stringify(patch)}`);
-      summary.enriched++;
-    } else {
+    if (!Object.keys(patch).length) {
       summary.skipped++;
+      return;
     }
 
-    if (delayMs > 0 && i < pending.length - 1) await sleep(delayMs);
+    const { error: updateError } = await db.from('venues').update(patch).eq('id', venue.id);
+    if (updateError) {
+      console.error(`[enrich] venue ${venue.id} "${venue.name}" update failed: ${updateError.message}`);
+      summary.skipped++;
+      return;
+    }
+    console.log(`[enrich] ✓ venue ${venue.id} "${venue.name}" → ${JSON.stringify(patch)}`);
+    summary.enriched++;
   }
+
+  let nextIndex = 0;
+  async function worker() {
+    while (nextIndex < pending.length) {
+      const venue = pending[nextIndex++];
+      try {
+        await processVenue(venue);
+      } catch (err) {
+        console.error(`[enrich] venue ${venue.id} "${venue.name}" failed: ${err.message}`);
+        summary.skipped++;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
 
   if (pending.length === 0) console.log('[enrich] No venues need website enrichment.');
 

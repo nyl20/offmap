@@ -1,0 +1,112 @@
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.finishing {
+  animation: splashFadeOut var(--fade-ms, 500ms) ease forwards;
+}
+
+@keyframes splashFadeOut {
+  to {
+    opacity: 0;
+  }
+}
+
+.textRow {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25em;
+  font-size: clamp(2rem, 6vw, 4.5rem);
+  font-weight: 700;
+  color: #fff;
+}
+
+.wordStage {
+  position: relative;
+  display: inline-block;
+  /* The ticker window: fixed to one line's height (via .ghost) and clipped,
+     so sliding words are cut off cleanly at the edges instead of spilling
+     out above/below "Touch". */
+  overflow: hidden;
+}
+
+.ghost {
+  visibility: hidden;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.word {
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+  background-size: cover;
+  background-position: center;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 800;
+}
+
+/* A continuous reel, not a fade: both words stay fully opaque the whole
+   time, and the stage's own overflow:hidden does all the "disappearing" —
+   exiting and incoming are really one rigid strip sliding by exactly one
+   window-height (--travel-px, measured in JS from the stage's own clipped
+   height), so the bottom sliver of the old word and the top sliver of the
+   new one are visible together mid-slide, like a price ticker or a
+   slot-machine reel. Both share one timing function so they move as a
+   single unit — any mismatch here would show as a visible stutter now that
+   there's no opacity to mask it. */
+.wordOut {
+  animation-name: scrollOut;
+  animation-duration: var(--swap-ms, 900ms);
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: forwards;
+}
+
+.wordIn {
+  animation-name: scrollIn;
+  animation-duration: var(--swap-ms, 900ms);
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: forwards;
+}
+
+@keyframes scrollOut {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--travel-px, 48px));
+  }
+}
+
+@keyframes scrollIn {
+  from {
+    transform: translateY(calc(var(--travel-px, 48px) * -1));
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wordOut {
+    display: none;
+  }
+
+  .wordIn {
+    animation: none;
+    transform: translateY(0);
+  }
+
+  .finishing {
+    animation: none;
+  }
+}

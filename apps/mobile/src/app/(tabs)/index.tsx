@@ -6,11 +6,14 @@ import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { MARKETS } from '@offmap/shared';
+
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Palette } from '@/constants/theme';
 import { fetchHomeEvents } from '@/data/events';
 import { mockEvents } from '@/data/mock-events';
+import { useMarketStore } from '@/store/use-market-store';
 import type { EventCategory, OffmapEvent } from '@/types/event';
 
 type StoryCategory = {
@@ -27,14 +30,18 @@ type EventSection = {
   title: string;
 };
 
+// No "Food & Drink" section, deliberately — eating/drinking alone isn't a
+// browsable category here; see offmap/data/ingestion/scrapers/classify.js's
+// doc comment. A bar event still lands in one of these if it matches on
+// some other hook (a craft fair, a wellness class, etc).
 const homeCategorySections: Omit<EventSection, 'events'>[] = [
   { title: 'Music', accent: Palette.homeAccentBlue, categoryLabels: ['Music'] },
   { title: 'Crafts', accent: Palette.homeAccentBlue, categoryLabels: ['Crafts', 'Art', 'Market'] },
-  { title: 'Food & Drink', accent: Palette.homeAccentBlue, categoryLabels: ['Food', 'Drink'] },
   { title: 'Wellness', accent: Palette.homeAccentBlue, categoryLabels: ['Wellness'] },
 ];
 
 export default function FeaturedScreen() {
+  const market = useMarketStore((state) => state.market);
   const { data: fetchedEvents = [], error, isLoading } = useQuery({
     queryKey: ['home-events'],
     queryFn: fetchHomeEvents,
@@ -94,7 +101,7 @@ export default function FeaturedScreen() {
             <ThemedText style={styles.logo}>
               OFFMAP<ThemedText style={styles.logoDot}>.</ThemedText>
             </ThemedText>
-            <ThemedText style={styles.location}>in New York City</ThemedText>
+            <ThemedText style={styles.location}>in {MARKETS[market].displayName}</ThemedText>
           </View>
           <View style={styles.headerActions}>
             <IconButton name={{ ios: 'bell', web: 'notifications' }} />
@@ -419,9 +426,6 @@ function getStoryEmoji(title: string) {
   if (title.includes('Craft')) {
     return '🎨';
   }
-  if (title.includes('Food')) {
-    return '🍜';
-  }
   if (title.includes('Wellness')) {
     return '🧘';
   }
@@ -472,7 +476,7 @@ function getPosterBlockStyle(category: EventCategory) {
   if (category === 'music') {
     return styles.posterBlockMusic;
   }
-  if (category === 'food' || category === 'market') {
+  if (category === 'market') {
     return styles.posterBlockFood;
   }
   if (category === 'art') {

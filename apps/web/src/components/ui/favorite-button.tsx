@@ -15,9 +15,10 @@ type FavoriteButtonProps = {
   kind: 'event' | 'venue';
   id: number;
   onChange?: (saved: boolean) => void;
+  className?: string;
 };
 
-export function FavoriteButton({ kind, id, onChange }: FavoriteButtonProps) {
+export function FavoriteButton({ kind, id, onChange, className }: FavoriteButtonProps) {
   const router = useRouter();
   const { user } = useAuth();
   const savedIds = useSavedIds(user?.id ?? null);
@@ -53,7 +54,7 @@ export function FavoriteButton({ kind, id, onChange }: FavoriteButtonProps) {
   return (
     <button
       type="button"
-      className={`${styles.favorite} ${saved ? styles.saved : ''}`}
+      className={`${styles.favorite} ${saved ? styles.saved : ''} ${className ?? ''}`}
       aria-label={saved ? 'Remove from saved' : 'Save'}
       aria-pressed={saved}
       onClick={handleClick}

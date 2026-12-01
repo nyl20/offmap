@@ -1,17 +1,18 @@
 import { load } from 'cheerio';
+import { getMarket, inBbox } from '../config/markets.js';
 
-export const name = 'luma';
-export const envKey = null;
+export const name    = 'luma';
+export const envKey  = null;
+export const markets = ['nyc', 'metro-detroit']; // confirmed live: luma.com/detroit exists, same __NEXT_DATA__ shape
 
-const NYC_URL = 'https://luma.com/nyc';
-const BASE    = 'https://lu.ma';
+const BASE = 'https://lu.ma';
 
-// NYC bounding box — filter out any events outside the five boroughs
-const NYC = { minLng: -74.26, maxLng: -73.70, minLat: 40.49, maxLat: 40.92 };
-
-function inNYC(lat, lng) {
-  return lat >= NYC.minLat && lat <= NYC.maxLat && lng >= NYC.minLng && lng <= NYC.maxLng;
-}
+// Luma's per-city explore page slug — not always the market slug itself (nyc
+// happens to match, detroit happens to match too, but keep them distinct
+// rather than assuming the two will always coincide).
+const CITY_SLUGS       = { nyc: 'nyc',            'metro-detroit': 'detroit' };
+const FALLBACK_CITY    = { nyc: 'New York City',  'metro-detroit': 'Detroit' };
+const FALLBACK_ADDRESS = { nyc: 'New York, NY',   'metro-detroit': 'Detroit, MI' };
 
 function formatPrice(ticketInfo) {
   if (!ticketInfo || ticketInfo.is_free) return null;
@@ -25,7 +26,7 @@ function formatPrice(ticketInfo) {
 // `entry` is the sibling structure the /nyc feed returns per item: { event,
 // ticket_info, hosts, tags, ... } — ticket_info/hosts sit alongside event,
 // not inside it.
-function normalizeEvent(entry) {
+function normalizeEvent(entry, marketSlug, marketConfig) {
   const e = entry?.event ?? entry;
   if (!e?.name || !e?.start_at) return null;
 
@@ -36,11 +37,11 @@ function normalizeEvent(entry) {
   const coord  = e.coordinate;
   const lat    = coord?.latitude  ? parseFloat(coord.latitude)  : null;
   const lng    = coord?.longitude ? parseFloat(coord.longitude) : null;
-  const hasCoords = lat != null && lng != null && inNYC(lat, lng);
+  const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox);
 
   // geo_address_info gives city-level info; sublocality = neighborhood
   const geo    = e.geo_address_info;
-  const addr   = geo?.city_state ?? 'New York, NY';
+  const addr   = geo?.city_state ?? FALLBACK_ADDRESS[marketSlug];
 
   // Build a canonical lu.ma event URL
   const sourceUrl = e.url
@@ -53,7 +54,7 @@ function normalizeEvent(entry) {
   return {
     title:         e.name,
     external_id:   e.api_id ?? null,
-    venue_name:    geo?.sublocality ?? geo?.city ?? 'New York City',
+    venue_name:    geo?.sublocality ?? geo?.city ?? FALLBACK_CITY[marketSlug],
     venue_address: addr,
     venue_city:    geo?.city ?? null,
     venue_region:  geo?.region_short ?? geo?.region ?? null,
@@ -62,7 +63,7 @@ function normalizeEvent(entry) {
     venue_lng:     hasCoords ? lng : null,
     start_time:    start.toISOString(),
     end_time:      end ? end.toISOString() : null,
-    timezone:      e.timezone ?? 'America/New_York',
+    timezone:      e.timezone ?? marketConfig.timezone,
     category:      null,
     tags:          entry?.tags ?? [],
     description:   host?.bio_short ?? null,
@@ -80,8 +81,12 @@ function normalizeEvent(entry) {
   };
 }
 
-export async function fetchEvents() {
-  const res = await fetch(NYC_URL, {
+export async function fetchEvents(marketSlug = 'nyc') {
+  const citySlug = CITY_SLUGS[marketSlug];
+  if (!citySlug) throw new Error(`luma: no city slug configured for market "${marketSlug}"`);
+  const marketConfig = getMarket(marketSlug);
+
+  const res = await fetch(`${BASE}/${citySlug}`, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/xhtml+xml',
@@ -99,8 +104,8 @@ export async function fetchEvents() {
 
   const events = data?.props?.pageProps?.initialData?.data?.events ?? [];
   if (!events.length) {
-    console.warn('[luma] 0 events in __NEXT_DATA__ — page may have geo-defaulted away from NYC');
+    console.warn(`[luma] 0 events in __NEXT_DATA__ for ${marketSlug} — page may have geo-defaulted`);
   }
 
-  return events.map(entry => normalizeEvent(entry)).filter(Boolean);
+  return events.map(entry => normalizeEvent(entry, marketSlug, marketConfig)).filter(Boolean);
 }

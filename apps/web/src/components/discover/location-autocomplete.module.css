@@ -1,0 +1,110 @@
+.wrap {
+  position: relative;
+}
+
+.inputRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 15px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated-2);
+  border: 1px solid var(--color-border);
+}
+
+.inputRow svg {
+  flex: none;
+  color: var(--icon-line, var(--color-text-tertiary));
+}
+
+.inputRow input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-family: inherit;
+}
+
+.inputRow input::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+.suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.suggestion {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.suggestion svg {
+  flex: none;
+  color: var(--icon-line, var(--color-text-tertiary));
+}
+
+.suggestion:hover,
+.suggestionActive {
+  background: var(--color-bg-elevated-2);
+}
+
+.suggestionText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.suggestionLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestionSublabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.statusMsg {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 1;
+  padding: 10px 14px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+}

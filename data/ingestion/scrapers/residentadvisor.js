@@ -1,20 +1,21 @@
 import { splitUSAddress } from './utils.js';
+import { getMarket, inBbox } from '../config/markets.js';
 
-export const name   = 'residentadvisor';
-export const envKey = null;
+export const name    = 'residentadvisor';
+export const envKey  = null;
+export const markets = ['nyc', 'metro-detroit']; // confirmed live via RA's areas() GraphQL query: Detroit = area id 19
 
 const GRAPHQL_URL = 'https://ra.co/graphql';
-const NYC_AREA_ID = 8;       // RA's integer area ID for New York City
+// RA's integer area IDs, confirmed live via `query { areas(searchTerm:"Detroit") { id } }`
+const AREA_IDS   = { nyc: 8, 'metro-detroit': 19 };
+const REFERERS   = { nyc: 'https://ra.co/events/us/newyork', 'metro-detroit': 'https://ra.co/events/us/detroit' };
+const FALLBACK_VENUE   = { nyc: 'New York City', 'metro-detroit': 'Detroit' };
+const FALLBACK_ADDRESS = { nyc: 'New York, NY',  'metro-detroit': 'Detroit, MI' };
 const PAGE_SIZE   = 50;
 const MAX_PAGES   = 5;       // 5 × 50 = 250 events max per run
 
-const NYC = { minLng: -74.26, maxLng: -73.70, minLat: 40.49, maxLat: 40.92 };
-function inNYC(lat, lng) {
-  return lat >= NYC.minLat && lat <= NYC.maxLat && lng >= NYC.minLng && lng <= NYC.maxLng;
-}
-
 const QUERY = `
-  query GetNYCEvents($filters: FilterInputDtoInput, $pageSize: Int, $page: Int) {
+  query GetEvents($filters: FilterInputDtoInput, $pageSize: Int, $page: Int) {
     eventListings(filters: $filters, pageSize: $pageSize, page: $page) {
       data {
         event {
@@ -35,17 +36,17 @@ const QUERY = `
   }
 `;
 
-function normalizeEvent(e) {
+function normalizeEvent(e, marketSlug, marketConfig) {
   if (!e?.title || !e?.date) return null;
 
   const venue = e.venue;
   const loc   = venue?.location;
   const lat   = loc?.latitude  ? parseFloat(loc.latitude)  : null;
   const lng   = loc?.longitude ? parseFloat(loc.longitude) : null;
-  const hasCoords = lat != null && lng != null && inNYC(lat, lng);
+  const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox);
 
   // Build address from the single venue.address string (RA stores full address as one field)
-  const address = venue?.address ?? 'New York, NY';
+  const address = venue?.address ?? FALLBACK_ADDRESS[marketSlug];
 
   // startTime/endTime are already full ISO datetimes, not bare times
   const startTime = e.startTime ?? e.date;
@@ -75,7 +76,7 @@ function normalizeEvent(e) {
   return {
     title:         e.title,
     external_id:   e.id ? String(e.id) : null,
-    venue_name:    venue?.name ?? 'New York City',
+    venue_name:    venue?.name ?? FALLBACK_VENUE[marketSlug],
     venue_address: address,
     venue_address_line: addrParts.line,
     venue_city:    addrParts.city,
@@ -86,7 +87,7 @@ function normalizeEvent(e) {
     venue_lng:     hasCoords ? lng : null,
     start_time:    startTime,
     end_time:      endTime,
-    timezone:      'America/New_York',
+    timezone:      marketConfig.timezone,
     category,
     tags:          artists.slice(0, 10), // first 10 artists as tags
     description:   null,
@@ -102,20 +103,20 @@ function normalizeEvent(e) {
   };
 }
 
-async function queryPage(page, dateFilter) {
+async function queryPage(page, dateFilter, areaId, referer) {
   const res = await fetch(GRAPHQL_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
-      'Referer': 'https://ra.co/events/us/newyork',
+      'Referer': referer,
       'Accept': 'application/json',
     },
     body: JSON.stringify({
       query: QUERY,
       variables: {
         filters: {
-          areas: { eq: NYC_AREA_ID },
+          areas: { eq: areaId },
           listingDate: { gte: dateFilter },
         },
         pageSize: PAGE_SIZE,
@@ -130,7 +131,12 @@ async function queryPage(page, dateFilter) {
   return json.data?.eventListings ?? { data: [], totalResults: 0 };
 }
 
-export async function fetchEvents() {
+export async function fetchEvents(marketSlug = 'nyc') {
+  const areaId = AREA_IDS[marketSlug];
+  if (areaId == null) throw new Error(`residentadvisor: no area id configured for market "${marketSlug}"`);
+  const marketConfig = getMarket(marketSlug);
+  const referer = REFERERS[marketSlug];
+
   const now  = new Date().toISOString();
   const rows = [];
 
@@ -138,11 +144,11 @@ export async function fetchEvents() {
   let page         = 1;
 
   while (page <= MAX_PAGES && rows.length < totalResults) {
-    const result = await queryPage(page, now);
+    const result = await queryPage(page, now, areaId, referer);
     totalResults = result.totalResults;
 
     for (const listing of result.data) {
-      const row = normalizeEvent(listing.event);
+      const row = normalizeEvent(listing.event, marketSlug, marketConfig);
       if (row) rows.push(row);
     }
 

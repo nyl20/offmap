@@ -17,9 +17,15 @@
   color: inherit;
 }
 
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .primary {
   background: var(--color-mint);
-  color: #10261f;
+  backdrop-filter: blur(8px);
+  color: #fffdf6;
 }
 
 .primary:hover {

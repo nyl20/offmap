@@ -39,9 +39,16 @@ async function getSourceById(db, id) {
 // caller passes — promoting a freshly onboarded source to 'active' is a
 // deliberate manual step (see supabase/reviews/event_sources_review.sql),
 // not something the onboarding script decides on its own.
-export async function insertSource(db, { url, venueId = null }) {
+//
+// `market` defaults to 'nyc' — every call site predating the Metro Detroit
+// expansion keeps onboarding NYC sources unchanged. It's stamped onto every
+// event row the genericurl scraper later produces from this source (see
+// scrapers/genericurl/index.js's toEventRow), which is what lets
+// upsertVenue validate/write the right market for venues discovered through
+// a generic-URL source.
+export async function insertSource(db, { url, venueId = null, market = 'nyc' }) {
   const { data, error } = await db.from('event_sources')
-    .insert({ url, venue_id: venueId, status: 'candidate' })
+    .insert({ url, venue_id: venueId, status: 'candidate', market })
     .select('*')
     .single();
   if (error) throw new Error(`insertSource failed: ${error.message}`);

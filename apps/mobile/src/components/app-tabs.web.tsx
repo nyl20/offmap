@@ -6,6 +6,7 @@ import {
   TabTriggerSlotProps,
   TabListProps,
 } from 'expo-router/ui';
+import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { Pressable, useColorScheme, View, StyleSheet } from 'react-native';
 
@@ -20,6 +21,7 @@ export default function AppTabs() {
       <TabSlot style={{ height: '100%' }} />
       <TabList asChild>
         <CustomTabList>
+          <AddTabButton />
           <TabTrigger name="featured" href="/" asChild>
             <TabButton icon="star">Featured</TabButton>
           </TabTrigger>
@@ -32,6 +34,31 @@ export default function AppTabs() {
         </CustomTabList>
       </TabList>
     </Tabs>
+  );
+}
+
+// Deliberately not a TabTrigger — this is an action ("open the suggest
+// form"), not a browsable tab section, so it shouldn't participate in
+// expo-router/ui's tab selection state. Mirrors the native tab bar's
+// tabPress-intercept pattern in app-tabs.tsx.
+function AddTabButton() {
+  const router = useRouter();
+  const scheme = useColorScheme();
+  const colors = Colors[scheme === 'unspecified' ? 'light' : scheme];
+
+  return (
+    <Pressable
+      accessibilityLabel="Suggest an event or place"
+      accessibilityRole="button"
+      onPress={() => router.push('/suggest')}
+      style={({ pressed }) => pressed && styles.pressed}>
+      <ThemedView type="backgroundElement" style={styles.tabButtonView}>
+        <SymbolView tintColor={colors.text} name={{ ios: 'plus', web: 'add' }} size={14} />
+        <ThemedText type="small" themeColor="textSecondary">
+          Add
+        </ThemedText>
+      </ThemedView>
+    </Pressable>
   );
 }
 

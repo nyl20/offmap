@@ -6,11 +6,11 @@
 // toggle — this is one deliberate dark theme throughout.
 
 export const Colors = {
-  background: '#1A2036',
-  backgroundAlt: '#1B2138',
-  backgroundElevated: '#232A47',
-  backgroundElevated2: '#2C3456',
-  backgroundSheet: '#1E2440',
+  background: '#25150A',
+  backgroundAlt: '#27160B',
+  backgroundElevated: '#392110',
+  backgroundElevated2: '#4B2C16',
+  backgroundSheet: '#301B0D',
   border: 'rgba(255,255,255,0.08)',
   text: '#F4F6FC',
   textSecondary: '#8891B3',
@@ -18,8 +18,8 @@ export const Colors = {
 } as const;
 
 export const Palette = {
-  mint: '#8DE9D5',
-  mintSoft: 'rgba(141,233,213,0.16)',
+  mint: 'rgba(147,90,191,0.6)',
+  mintSoft: 'rgba(147,90,191,0.16)',
   gold: '#F0A93E',
   goldSoft: 'rgba(240,169,62,0.18)',
   lavender: '#9AA8E8',

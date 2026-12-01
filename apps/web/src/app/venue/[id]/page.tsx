@@ -3,13 +3,16 @@ import { notFound } from 'next/navigation';
 import { ClockIcon, MapPinIcon, PhoneIcon } from '@phosphor-icons/react/ssr';
 
 import { getDuplicateVenueIds, getEventsByVenueIds, getVenueById } from '@offmap/db';
-import { buildDirectionsUrl, primaryCategory, splitVenueHoursRows, toOffmapEvent } from '@offmap/shared';
+import { buildDirectionsUrl, primaryCategory, resolveDisplayImageUrl, splitVenueHoursRows, toOffmapEvent } from '@offmap/shared';
 
 import { ActionButtons } from '@/components/detail/action-buttons';
 import { DetailHero } from '@/components/detail/detail-hero';
 import { DetailPanel } from '@/components/detail/detail-panel';
 import { FactCard } from '@/components/detail/fact-card';
 import { EventCard } from '@/components/home/event-card';
+import { AddPhotoButton } from '@/components/reviews/add-photo-button';
+import { PhotoGallery } from '@/components/reviews/photo-gallery';
+import { ReviewsSection } from '@/components/reviews/reviews-section';
 import { Pill } from '@/components/ui/pill';
 import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
@@ -48,16 +51,22 @@ export default async function VenueDetailPage({ params }: PageProps) {
   const accent = category?.accent ?? 'lavender';
   const hoursRows = splitVenueHoursRows(venue.venue_opening_hours);
   const directionsUrl = buildDirectionsUrl(venue.address);
+  const displayImageUrl = resolveDisplayImageUrl(venue, process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
 
   return (
     <main className={`container ${styles.page}`}>
       <DetailHero
-        imageUrl={venue.image_url}
+        imageUrl={displayImageUrl}
         accent={accent}
         icon={category ? <CategoryIcon category={category.id} size={64} /> : <MapPinIcon weight="duotone" size={64} />}
         kind="venue"
         id={venue.id}
       />
+      {!displayImageUrl ? (
+        <div className={styles.addPhotoRow}>
+          <AddPhotoButton kind="venue" id={venue.id} />
+        </div>
+      ) : null}
 
       <div className={styles.body}>
         <div className={styles.layout}>
@@ -102,6 +111,9 @@ export default async function VenueDetailPage({ params }: PageProps) {
                 </div>
               </div>
             ) : null}
+
+            <ReviewsSection kind="venue" id={venue.id} />
+            <PhotoGallery kind="venue" id={venue.id} name={venue.name} />
           </div>
 
           <aside className={styles.side}>

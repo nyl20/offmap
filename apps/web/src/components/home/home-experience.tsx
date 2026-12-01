@@ -1,13 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/ssr';
 
 import { getUpcomingEvents, getVenues } from '@offmap/db';
 import type { VenueRow } from '@offmap/db';
-import { getCategoryMeta, toOffmapEvent, type CategoryMeta, type OffmapCategory, type OffmapEvent } from '@offmap/shared';
+import { DEFAULT_MARKET_SLUG, getCategoryMeta, toOffmapEvent, type OffmapCategory, type OffmapEvent } from '@offmap/shared';
 
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import { useMarket } from '@/lib/market-context';
 import { CardRail } from '@/components/ui/card-rail';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
@@ -15,11 +16,11 @@ import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { CategoryChips } from './category-chips';
 import { CategoryDrilldown } from './category-drilldown';
 import { EventCard } from './event-card';
+import { fetchSections, type Section } from './fetch-sections';
 import { PlaceCard } from './place-card';
 import { SearchBar } from './search-bar';
 import styles from './home-experience.module.css';
 
-type Section = { category: CategoryMeta; events: OffmapEvent[]; places: VenueRow[] };
 type KindFilter = 'all' | 'events' | 'places';
 
 const KIND_ITEMS = [
@@ -31,7 +32,34 @@ const KIND_ITEMS = [
 const DRILLDOWN_LIMIT = 60;
 const SEARCH_LIMIT = 24;
 
-export function HomeExperience({ sections }: { sections: Section[] }) {
+export function HomeExperience({ sections: initialSections }: { sections: Section[] }) {
+  const { market } = useMarket();
+  // Seeded from the SSR'd default-market sections (page.tsx), then
+  // re-fetched client-side whenever the switcher picks a different market —
+  // mirrors discover-experience.tsx's same pattern for venues.
+  const [sections, setSections] = useState(initialSections);
+  const isFirstMarketRenderRef = useRef(true);
+  useEffect(() => {
+    if (isFirstMarketRenderRef.current) {
+      isFirstMarketRenderRef.current = false;
+      if (market === DEFAULT_MARKET_SLUG) return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const supabase = getBrowserSupabase();
+        const next = await fetchSections(supabase, market);
+        if (!cancelled) setSections(next);
+      } catch (err) {
+        console.error('fetchSections (market switch) failed', err);
+        if (!cancelled) setSections([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [market]);
+
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -55,8 +83,8 @@ export function HomeExperience({ sections }: { sections: Section[] }) {
     try {
       const supabase = getBrowserSupabase();
       const [eventRows, places] = await Promise.all([
-        getUpcomingEvents(supabase, { search: term, limit: SEARCH_LIMIT }),
-        getVenues(supabase, { search: term, onlyGeocoded: false, limit: SEARCH_LIMIT }),
+        getUpcomingEvents(supabase, { search: term, limit: SEARCH_LIMIT, market }),
+        getVenues(supabase, { search: term, onlyGeocoded: false, limit: SEARCH_LIMIT, market }),
       ]);
       setSearchResults({ events: eventRows.map(toOffmapEvent), places });
     } catch (err) {
@@ -74,8 +102,8 @@ export function HomeExperience({ sections }: { sections: Section[] }) {
     try {
       const supabase = getBrowserSupabase();
       const [eventRows, places] = await Promise.all([
-        getUpcomingEvents(supabase, { category: id, limit: DRILLDOWN_LIMIT }),
-        getVenues(supabase, { category: id, onlyGeocoded: false, limit: DRILLDOWN_LIMIT }),
+        getUpcomingEvents(supabase, { category: id, limit: DRILLDOWN_LIMIT, market }),
+        getVenues(supabase, { category: id, onlyGeocoded: false, limit: DRILLDOWN_LIMIT, market }),
       ]);
       setDrilldownData({ events: eventRows.map(toOffmapEvent), places });
     } catch (err) {

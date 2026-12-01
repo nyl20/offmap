@@ -1,10 +1,33 @@
 .page {
   padding: 24px 0 60px;
-  max-width: 760px;
+  max-width: 1080px;
 }
 
 .body {
   padding-top: 20px;
+}
+
+.addPhotoRow {
+  margin-top: 12px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 32px;
+  align-items: start;
+}
+
+.main {
+  min-width: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: sticky;
+  top: calc(var(--header-height) + 24px);
 }
 
 .title {
@@ -23,7 +46,7 @@
   font-size: 14.5px;
   font-weight: 500;
   line-height: 1.4;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 
 .venueRow svg {
@@ -32,12 +55,11 @@
   color: var(--icon-line, var(--color-text-tertiary));
 }
 
-.factGrid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 28px;
-  max-width: 420px;
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 24px;
 }
 
 .section {
@@ -57,6 +79,48 @@
   margin: 0;
   font-size: 15px;
   line-height: 1.65;
-  color: #d5daee;
+  color: var(--color-text-secondary);
   max-width: 640px;
+}
+
+.hoursList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.panelMuted {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--color-text-tertiary);
+}
+
+.panelAddress {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.panelAddress span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--color-text-tertiary);
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .side {
+    position: static;
+  }
 }

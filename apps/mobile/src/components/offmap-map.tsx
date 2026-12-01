@@ -6,18 +6,19 @@ import { useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { MARKETS } from '@offmap/shared';
+
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Palette } from '@/constants/theme';
 import { mockEvents } from '@/data/mock-events';
 import { useEventFilterStore } from '@/store/use-event-filter-store';
+import { useMarketStore } from '@/store/use-market-store';
 import type { EventCategory, OffmapEvent } from '@/types/event';
 
 const mapboxAccessToken: string | undefined = Constants.expoConfig?.extra?.mapboxToken;
 const initialEvent = mockEvents[0];
-const initialCenter: [number, number] = [initialEvent.longitude, initialEvent.latitude];
 const categoryColorByName: Record<EventCategory, string> = {
   art: Palette.coolSteel,
-  food: Palette.coral,
   market: Palette.powderBlue,
   museum: Palette.coolSteel,
   music: Palette.posterOrange,
@@ -28,7 +29,6 @@ const quickFilters: { label: string; category?: EventCategory; freeOnly?: boolea
   { label: 'Today' },
   { label: 'Free', freeOnly: true },
   { label: 'Art', category: 'art' },
-  { label: 'Food', category: 'food' },
 ];
 
 if (mapboxAccessToken) {
@@ -39,6 +39,13 @@ export function OffmapMap() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEventId, setSelectedEventId] = useState(initialEvent.id);
   const [sheetExpanded, setSheetExpanded] = useState(false);
+  // mockEvents is NYC-only sample data (see data/mock-events.ts) — real
+  // Detroit event data isn't wired up here yet (web is the primary client
+  // for this expansion), but the camera still follows the selected market
+  // so switching at least re-centers the map rather than staying pinned to
+  // Manhattan regardless of selection.
+  const market = useMarketStore((state) => state.market);
+  const initialCenter = MARKETS[market].mapCenter;
   const categories = useEventFilterStore((state) => state.categories);
   const setCategories = useEventFilterStore((state) => state.setCategories);
   const freeOnly = useEventFilterStore((state) => state.freeOnly);

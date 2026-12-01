@@ -1,0 +1,32 @@
+.been {
+  position: absolute;
+  top: 8px;
+  right: 44px;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(14, 17, 32, 0.55);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.been:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+
+/* Contrast exception: sits on a dark circle over a photo, same reasoning as
+   favorite-button.module.css's .favorite svg rule. */
+.been svg {
+  color: inherit;
+}
+
+.marked {
+  color: var(--color-gold);
+}

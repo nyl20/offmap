@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { MapPinIcon } from '@phosphor-icons/react/ssr';
 
 import type { VenueRow } from '@offmap/db';
@@ -127,7 +128,7 @@ export function CardExpandOverlay({ target, onFinished }: CardExpandOverlayProps
           // eslint-disable-next-line @next/next/no-img-element
           <img src={venue.image_url!} alt="" onError={() => setImageFailed(true)} />
         ) : (
-          <div className={styles.fallback} style={{ background: `var(--color-${accent}-soft)` }}>
+          <div className={styles.fallback} style={{ '--fallback-tint': `var(--color-${accent}-soft)` } as CSSProperties}>
             {category ? <CategoryIcon category={category.id} size={48} /> : <MapPinIcon weight="duotone" size={48} />}
           </div>
         )}

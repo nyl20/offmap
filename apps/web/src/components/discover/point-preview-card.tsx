@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { ArrowsClockwiseIcon, ClockIcon, GlobeIcon, MapPinIcon, PhoneIcon, XIcon } from '@phosphor-icons/react/ssr';
 
 import type { VenueRow } from '@offmap/db';
@@ -74,7 +75,7 @@ export function PointPreviewCard({ venue, onDismiss, onOpen }: PointPreviewCardP
               // eslint-disable-next-line @next/next/no-img-element
               <img src={venue.image_url!} alt="" onError={() => setImageFailed(true)} />
             ) : (
-              <div className={styles.fallback} style={{ background: `var(--color-${accent}-soft)` }}>
+              <div className={styles.fallback} style={{ '--fallback-tint': `var(--color-${accent}-soft)` } as CSSProperties}>
                 {category ? <CategoryIcon category={category.id} size={30} /> : <MapPinIcon weight="duotone" size={30} />}
               </div>
             )}

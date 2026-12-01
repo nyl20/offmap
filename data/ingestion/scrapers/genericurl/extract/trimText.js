@@ -18,7 +18,15 @@ import { load } from 'cheerio';
 // when it's adjacent to an actual day-of-month number or a month name —
 // operating-hours text virtually never has that, real event dates almost
 // always do.
-const DATE_LIKE_RE = /\b(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|today|tomorrow|tonight)\b/gi;
+//
+// Both "month day" ("Oct 16") and "day month" ("16 Oct") orderings are
+// matched — verified live against icp.org/events, whose own listing table
+// prints dates as "YYYY DD Mon" (e.g. "2026 16 Oct"), which the
+// month-before-day-only version of this regex matched zero times on a page
+// listing dozens of real, dated events ("Upcoming Events" heading, so the
+// keyword half of the detection heuristic was never the problem — only the
+// date-density half was blind to this ordering).
+const DATE_LIKE_RE = /\b(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|today|tomorrow|tonight)\b/gi;
 
 // cheerio's .text() concatenates adjacent block elements' text with no
 // separator at all when the source HTML has no whitespace between tags

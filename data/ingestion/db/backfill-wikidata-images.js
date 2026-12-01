@@ -1,4 +1,4 @@
-import { validateImageUrl } from '../scrapers/utils.js';
+import { validateImageUrl, looksLikeSameVenue } from '../scrapers/utils.js';
 
 const PAGE_SIZE = 1000;
 const SPARQL_ENDPOINT = 'https://query.wikidata.org/sparql';
@@ -22,64 +22,11 @@ const CANDIDATE_CLASSES = ['Q33506', 'Q22698', 'Q1107656', 'Q43501', 'Q7075', 'Q
 // shop) it isn't suited for in the first place.
 const TARGET_CATEGORIES = ['Visual Arts & Museums', 'Outdoors & Nature'];
 
-// A live dry run turned up real false positives from coordinate proximity
-// alone: in dense areas (NYC gallery districts especially), a 150m radius
-// around a small venue routinely also contains an unrelated NYC Parks
-// playground/triangle/square or library that happens to satisfy
-// CANDIDATE_CLASSES — e.g. "17 Frost Gallery" matched to "Private Sonsire
-// Triangle", "National Museum of Mathematics" matched to "Madison Square
-// Park". Coordinate proximity alone is necessary but not sufficient;
-// requiring the venue's own name to share a real word with the matched
-// Wikidata item's label (same principle as enrichVenue.js's
-// looksRelevant()) catches essentially all of these in practice while still
-// passing the genuine hits (confirmed live: "Museum of Sex", "Hoboken
-// Historical Museum", "New York Transit Museum", etc. all pass). Generic
-// category words are stopworded out specifically because they're exactly
-// the words a *wrong* match in this same category would also share.
-const NAME_STOPWORDS = new Set([
-  'the', 'and', 'for', 'new', 'york',
-  'museum', 'museums', 'gallery', 'galleries', 'park', 'parks', 'garden', 'gardens',
-  'library', 'libraries', 'center', 'centre', 'house', 'art', 'arts', 'collection',
-  'contemporary', 'fine', 'historical', 'society', 'institute', 'performing',
-  // Generic urban-geography nouns — caught a second live false-positive
-  // class after the first fix: "Sixth Street Haunted House" matched to the
-  // unrelated "B Street Community Garden" on the word "street" alone.
-  'street', 'square', 'avenue', 'plaza', 'circle', 'road', 'boulevard', 'drive', 'place',
-]);
-const MIN_WORD_LENGTH = 3;
-
-function significantWords(text) {
-  return String(text ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= MIN_WORD_LENGTH && !NAME_STOPWORDS.has(w));
-}
-
-// Unlike enrichVenue.js's looksRelevant() — which trusts a venue's *own*
-// website by default when there's nothing distinctive to check (a
-// compromised-domain check on an already-high-trust source) — this fails
-// closed when the venue name has no distinctive word to check at all,
-// because the only signal tying this venue to this Wikidata item in the
-// first place is raw coordinate proximity, a much weaker prior.
-function looksLikeSameVenue(venueName, wikidataLabel) {
-  const wanted = significantWords(venueName);
-  if (!wanted.length) return false;
-  const found = new Set(significantWords(wikidataLabel));
-  return wanted.some((w) => found.has(w));
-}
-
-// Known residual risk, confirmed live, not fully closed by the stopword
-// list above: a venue whose only non-generic word is the town/neighborhood
-// it's in (e.g. "Plymouth Historical Museum") can still match an unrelated
-// place in the same town that happens to share just that one word (e.g.
-// "Plymouth Community Veterans Park") — there's no bounded, reusable list
-// of every town name across this app's markets to stopword against the way
-// street/square/etc above could be. Rare in practice (one case in 56 live
-// matches) but real — pipelines/backfill-wikidata-images.js's dry run is
-// the actual safety net for this, not this function: give any match extra
-// scrutiny where the shared word could plausibly be "what town/block this
-// is in" rather than "what this place specifically is".
+// Coordinate-proximity-matched candidates are run through utils.js's
+// looksLikeSameVenue() before being trusted — see that function's own
+// comment for the false positives a live dry run turned up here
+// ("17 Frost Gallery" -> "Private Sonsire Triangle", etc.) and the residual
+// town-name-only risk it still can't fully close.
 
 async function fetchCandidateVenues(db) {
   const rows = [];

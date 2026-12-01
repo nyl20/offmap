@@ -153,6 +153,23 @@ export function detectEventSignals(html, url) {
     return { verdict: 'maybe', confidence: 0.4, tier: 'none', matchedAdapter: null };
   }
 
+  // 5b. Date-density alone, no keyword anywhere — covers gallery/museum
+  // sites whose only "exhibitions"/"on view" wording lives in a <nav> or
+  // <header> that stripToVisibleText() (deliberately) strips before this
+  // check ever sees it, so EVENT_KEYWORD_RE never gets a chance to match
+  // even though the page body genuinely lists dated listings (verified
+  // live against bureau-inc.com: 5 real date-like substrings — two
+  // exhibition date ranges plus one artist-talk date — zero keyword
+  // matches in the body). Requires a higher bar (>=3 vs. >=2) than the
+  // keyword+date path above to compensate for the missing corroborating
+  // signal, and a lower confidence (0.3, same as the embedded-state-blob-
+  // without-events case) — still enough to earn a shot at the LLM tiers
+  // rather than a flat "no", not enough to skip straight to a confident
+  // "yes".
+  if (dateCount >= 3) {
+    return { verdict: 'maybe', confidence: 0.3, tier: 'none', matchedAdapter: null };
+  }
+
   // 6. No signal at any tier — stop here. Never spend a headless render or
   // an LLM call on a flat "no".
   return { verdict: 'no', confidence: 0.9, tier: 'none', matchedAdapter: null };

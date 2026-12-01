@@ -1,17 +1,14 @@
 import { getDb } from '../db/supabase.js';
+import { DEFAULT_MARKET_SLUG, getMarket, inBbox } from '../config/markets.js';
 
 const MAPBOX_GEOCODING_URL = 'https://api.mapbox.com/geocoding/v5/mapbox.places';
 
-// Loose NY tri-state sanity bounds — wide enough for legitimate Long
-// Island/NJ/CT venues, tight enough to reject the wrong-continent mismatches
-// Mapbox returns for generic facility names ("Basketball Courts", "Play
-// Area") that have no real street address to disambiguate against.
-const TRI_STATE_BBOX = { minLng: -75.5, maxLng: -71.5, minLat: 39.0, maxLat: 42.5 };
-
-function inTriState(lat, lng) {
-  return lat >= TRI_STATE_BBOX.minLat && lat <= TRI_STATE_BBOX.maxLat
-      && lng >= TRI_STATE_BBOX.minLng && lng <= TRI_STATE_BBOX.maxLng;
-}
+// How long to wait before retrying a venue whose geocode attempt failed
+// (bbox-rejected or no Mapbox match) — capped, backed-off retry rather than
+// "every single night forever" (the bug this replaces) and not "never
+// again" (an address might get corrected later).
+const GEOCODE_RETRY_BACKOFF_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const GEOCODE_MAX_ATTEMPTS = 5;
 
 // Connector/admin words that appear in nearly every query — useless for
 // telling whether Mapbox actually matched the *specific* venue we asked for.
@@ -70,22 +67,31 @@ export function buildGeocodeQuery(venueName, locationText) {
  * Geocode a single address string via the Mapbox Geocoding API.
  * Returns { longitude, latitude, neighborhood, confidence } or null on failure.
  *
+ * `marketSlug` is required, not defaulted — a caller must say which
+ * market's bbox/proximity bias to validate against rather than silently
+ * falling back to the wrong one. See config/markets.js for the per-market
+ * geocodeBbox/geocodeProximity values this builds the request from.
+ *
  * Exported (unlike the rest of this file's helpers) so a synchronous,
  * one-off caller — e.g. the TikTok import preview endpoint, which needs a
  * point on the map immediately rather than waiting for the next
  * geocode-pending batch pass — can geocode a single address inline.
  */
-export async function geocodeAddress(address, token) {
+export async function geocodeAddress(address, token, marketSlug) {
+  const market = getMarket(marketSlug);
+  if (!market) throw new Error(`geocodeAddress: unknown market "${marketSlug}"`);
+
   const encoded = encodeURIComponent(address);
-  const bbox = `${TRI_STATE_BBOX.minLng},${TRI_STATE_BBOX.minLat},${TRI_STATE_BBOX.maxLng},${TRI_STATE_BBOX.maxLat}`;
+  const { geocodeBbox, geocodeProximity } = market;
+  const bbox = `${geocodeBbox.minLng},${geocodeBbox.minLat},${geocodeBbox.maxLng},${geocodeBbox.maxLat}`;
   // country + bbox keep Mapbox from matching same-named POIs outside the
-  // region entirely; proximity nudges ties toward Manhattan. "place" is
-  // deliberately excluded from types — it lets vague queries (a bare
-  // facility name + borough, no street) fall back to a city-level centroid,
-  // which silently collapses many distinct unrelated venues onto the same
-  // point instead of honestly failing to geocode.
+  // region entirely; proximity nudges ties toward the market's center.
+  // "place" is deliberately excluded from types — it lets vague queries (a
+  // bare facility name + borough, no street) fall back to a city-level
+  // centroid, which silently collapses many distinct unrelated venues onto
+  // the same point instead of honestly failing to geocode.
   const url = `${MAPBOX_GEOCODING_URL}/${encoded}.json?access_token=${token}&limit=1&types=address,poi`
-    + `&country=US&bbox=${bbox}&proximity=-73.9712,40.7831`;
+    + `&country=US&bbox=${bbox}&proximity=${geocodeProximity[0]},${geocodeProximity[1]}`;
 
   const res = await fetch(url);
 
@@ -103,7 +109,7 @@ export async function geocodeAddress(address, token) {
   const [longitude, latitude] = feature.center;
 
   // Defense in depth in case a result still slips outside the sanity bounds.
-  if (!inTriState(latitude, longitude)) return null;
+  if (!inBbox(latitude, longitude, geocodeBbox)) return null;
 
   // Mapbox returns relevance 0–1 as its confidence proxy
   const confidence = feature.relevance ?? null;
@@ -114,6 +120,19 @@ export async function geocodeAddress(address, token) {
     ?.text ?? null;
 
   return { longitude, latitude, neighborhood, confidence };
+}
+
+// Records a failed geocode attempt so geocodePendingVenues's WHERE clause
+// below backs off instead of re-billing the same address every run forever.
+async function recordGeocodeFailure(db, venue) {
+  const { error } = await db
+    .from('venues')
+    .update({
+      geocode_failed_at: new Date().toISOString(),
+      geocode_attempt_count: (venue.geocode_attempt_count ?? 0) + 1,
+    })
+    .eq('id', venue.id);
+  if (error) console.error(`[geocode] failed to record failure for venue ${venue.id}: ${error.message}`);
 }
 
 /**
@@ -128,7 +147,17 @@ export async function geocodePendingVenues({ delayMs = 200 } = {}) {
 
   const db = getDb();
 
-  const { data: pending, error } = await db.from('venues').select('id, name, address').is('location', null);
+  // Capped, backed-off retry: a venue that has already failed
+  // GEOCODE_MAX_ATTEMPTS times, or failed more recently than the backoff
+  // window, is skipped entirely — no Mapbox call, no re-billing — until
+  // either threshold clears.
+  const retryCutoff = new Date(Date.now() - GEOCODE_RETRY_BACKOFF_MS).toISOString();
+  const { data: pending, error } = await db
+    .from('venues')
+    .select('id, name, address, market, geocode_attempt_count')
+    .is('location', null)
+    .lt('geocode_attempt_count', GEOCODE_MAX_ATTEMPTS)
+    .or(`geocode_failed_at.is.null,geocode_failed_at.lt.${retryCutoff}`);
   if (error) throw new Error(`fetching pending venues failed: ${error.message}`);
 
   const summary = { resolved: 0, failed: 0, skipped: 0 };
@@ -137,13 +166,17 @@ export async function geocodePendingVenues({ delayMs = 200 } = {}) {
   const GENERIC_ADDR_RE = /^new york,?\s*ny$/i;
 
   // Multiple pending venues can share the same address string in one run
-  // (e.g. several spaces in the same building) — cache by geocode query so
-  // each distinct address only ever costs one Mapbox call per run, not one
-  // per venue row.
+  // (e.g. several spaces in the same building) — cache by market+geocode
+  // query so each distinct (market, address) pair only ever costs one
+  // Mapbox call per run, not one per venue row. Keying by market too (not
+  // just the address string) matters once more than one market is live: an
+  // identical generic address string from two unrelated venues in different
+  // cities must never share a cached result.
   const geocodeCache = new Map();
 
   for (let i = 0; i < pending.length; i++) {
     const venue = pending[i];
+    const market = venue.market ?? DEFAULT_MARKET_SLUG;
     // Skip "New York City" placeholder venues — they have no specific location
     if (/^new york city$/i.test(venue.name) && GENERIC_ADDR_RE.test(venue.address)) {
       console.log(`[geocode] skipping generic placeholder venue ${venue.id}: "${venue.name}"`);
@@ -155,20 +188,22 @@ export async function geocodePendingVenues({ delayMs = 200 } = {}) {
     const geocodeQuery = GENERIC_ADDR_RE.test(venue.address)
       ? `${venue.name}, New York, NY`
       : venue.address;
+    const cacheKey = `${market}:${geocodeQuery}`;
 
     let calledMapbox = false;
     try {
       let result;
-      if (geocodeCache.has(geocodeQuery)) {
-        result = geocodeCache.get(geocodeQuery);
+      if (geocodeCache.has(cacheKey)) {
+        result = geocodeCache.get(cacheKey);
       } else {
         calledMapbox = true;
-        result = await geocodeAddress(geocodeQuery, token);
-        geocodeCache.set(geocodeQuery, result);
+        result = await geocodeAddress(geocodeQuery, token, market);
+        geocodeCache.set(cacheKey, result);
       }
 
       if (!result) {
         console.warn(`[geocode] No result for venue ${venue.id}: "${geocodeQuery}"`);
+        await recordGeocodeFailure(db, venue);
         summary.failed++;
       } else {
         const { error: rpcError } = await db.rpc('set_venue_geocode', {
@@ -185,6 +220,7 @@ export async function geocodePendingVenues({ delayMs = 200 } = {}) {
       }
     } catch (err) {
       console.error(`[geocode] ✗ venue ${venue.id} "${venue.name}": ${err.message}`);
+      await recordGeocodeFailure(db, venue);
       summary.failed++;
     }
 
@@ -362,10 +398,10 @@ export async function geocodeVenueById(venueId) {
   if (!token) throw new Error('MAPBOX_TOKEN env variable is not set');
 
   const db = getDb();
-  const { data: venue, error } = await db.from('venues').select('id, name, address').eq('id', venueId).single();
+  const { data: venue, error } = await db.from('venues').select('id, name, address, market').eq('id', venueId).single();
   if (error || !venue) throw new Error(`Venue ${venueId} not found`);
 
-  const result = await geocodeAddress(venue.address, token);
+  const result = await geocodeAddress(venue.address, token, venue.market ?? DEFAULT_MARKET_SLUG);
   if (!result) {
     console.warn(`[geocode] No result for "${venue.address}"`);
     return null;

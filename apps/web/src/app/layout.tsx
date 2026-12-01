@@ -2,13 +2,20 @@ import type { Metadata } from 'next';
 
 import { PageTransitionProvider } from '@/components/layout/page-transition-provider';
 import { SiteHeader } from '@/components/layout/site-header';
+import { IntroSplash } from '@/components/splash/intro-splash';
 import { AuthProvider } from '@/lib/auth-context';
+import { MarketProvider } from '@/lib/market-context';
 
 import './globals.css';
 
+// Generic rather than market-specific: Next's Metadata export is computed
+// server-side per request with no access to the client-only localStorage
+// market preference (no cookie — the market switcher is deliberately
+// client-only, see market-context.tsx), so this can't be made accurate to
+// whichever market a returning visitor last picked.
 export const metadata: Metadata = {
-  title: 'OFFMAP — Real events & spots in New York City',
-  description: 'Music, food, museums, wellness and more — real events and permanent spots around NYC, pulled live.',
+  title: 'OFFMAP — Real events & spots near you',
+  description: 'Music, food, museums, wellness and more — real events and permanent spots, pulled live.',
 };
 
 // Sets data-theme before paint so a stored light-mode preference (see
@@ -22,22 +29,41 @@ const THEME_INIT_SCRIPT = `
   })();
 `;
 
+// Sets data-splash-seen before paint so a visitor who already played the
+// splash this session never gets a flash of it on a plain refresh (see
+// IntroSplash / globals.css). sessionStorage, not localStorage — cleared
+// when the tab/browser closes, so a fresh open replays the splash.
+const SPLASH_INIT_SCRIPT = `
+  (function () {
+    try {
+      if (sessionStorage.getItem('offmap-intro-splash-seen') === 'true') {
+        document.documentElement.dataset.splashSeen = 'true';
+      }
+    } catch (e) {}
+  })();
+`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     // suppressHydrationWarning is scoped to this element only (React doesn't
-    // propagate it to children) — it's needed because THEME_INIT_SCRIPT sets
-    // data-theme on <html> before hydration, so the client's <html> attributes
-    // intentionally differ from the server-rendered markup.
+    // propagate it to children) — it's needed because THEME_INIT_SCRIPT and
+    // SPLASH_INIT_SCRIPT set data- attributes on <html> before hydration, so
+    // the client's <html> attributes intentionally differ from the
+    // server-rendered markup.
     <html lang="en" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: SPLASH_INIT_SCRIPT }} />
       </head>
       <body>
+        <IntroSplash />
         <AuthProvider>
-          <PageTransitionProvider>
-            <SiteHeader />
-            {children}
-          </PageTransitionProvider>
+          <MarketProvider>
+            <PageTransitionProvider>
+              <SiteHeader />
+              {children}
+            </PageTransitionProvider>
+          </MarketProvider>
         </AuthProvider>
       </body>
     </html>

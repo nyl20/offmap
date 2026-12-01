@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { isEventSaved, saveEvent, unsaveEvent } from '@offmap/db';
+import { isEventBeen, isEventSaved, markEventBeen, saveEvent, unmarkEventBeen, unsaveEvent } from '@offmap/db';
 import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AstronautFlagIcon } from '@/components/astronaut-flag-icon';
+import { PhotoRail } from '@/components/reviews/photo-rail';
+import { ReviewsSection } from '@/components/reviews/reviews-section';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Palette } from '@/constants/theme';
@@ -12,9 +15,6 @@ import { fetchEventById } from '@/data/events';
 import { mockEvents } from '@/data/mock-events';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
-import type { OffmapEvent } from '@/types/event';
-
-const photoAccents = [Palette.powderBlue, Palette.sunflowerGold, Palette.coral];
 
 export default function EventDetailScreen() {
   const router = useRouter();
@@ -50,6 +50,26 @@ export default function EventDetailScreen() {
     queryClient.invalidateQueries({ queryKey: ['saved-events', user.id] });
   }
 
+  const { data: been = false } = useQuery({
+    queryKey: ['is-been', user?.id, event.id],
+    queryFn: () => (supabase && user ? isEventBeen(supabase, user.id, Number(event.id)) : false),
+    enabled: Boolean(user) && !mockEvent,
+  });
+
+  // Mirrors handleToggleSave exactly — a separate "been there" marker, not a
+  // variant of saving/hearting.
+  async function handleToggleBeen() {
+    if (!user) {
+      router.push('/sign-in');
+      return;
+    }
+    if (!supabase) return;
+    const eventId = Number(event.id);
+    if (been) await unmarkEventBeen(supabase, user.id, eventId);
+    else await markEventBeen(supabase, user.id, eventId);
+    queryClient.setQueryData(['is-been', user.id, event.id], !been);
+  }
+
   if (!mockEvent && isLoading) {
     return (
       <ThemedView style={[styles.container, styles.loadingState]}>
@@ -76,16 +96,24 @@ export default function EventDetailScreen() {
             <View style={styles.heroTopRow}>
               <ThemedText style={styles.categoryLabel}>{event.category}</ThemedText>
               {!mockEvent ? (
-                <Pressable
-                  accessibilityLabel={saved ? 'Remove from saved' : 'Save'}
-                  onPress={handleToggleSave}
-                  style={styles.saveButton}>
-                  <SymbolView
-                    name={{ ios: saved ? 'heart.fill' : 'heart', web: 'favorite' }}
-                    size={20}
-                    tintColor={saved ? Palette.coral : Palette.mintCream}
-                  />
-                </Pressable>
+                <View style={styles.heroActions}>
+                  <Pressable
+                    accessibilityLabel={been ? 'Remove visited mark' : 'Mark as been here'}
+                    onPress={handleToggleBeen}
+                    style={styles.saveButton}>
+                    <AstronautFlagIcon size={18} color={been ? Palette.sunflowerGold : Palette.mintCream} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityLabel={saved ? 'Remove from saved' : 'Save'}
+                    onPress={handleToggleSave}
+                    style={styles.saveButton}>
+                    <SymbolView
+                      name={{ ios: saved ? 'heart.fill' : 'heart', web: 'favorite' }}
+                      size={20}
+                      tintColor={saved ? Palette.coral : Palette.mintCream}
+                    />
+                  </Pressable>
+                </View>
               ) : null}
             </View>
             <ThemedText style={styles.title}>{event.title}</ThemedText>
@@ -146,16 +174,17 @@ export default function EventDetailScreen() {
             </View>
           </Section>
 
-          <Section title="Photos">
-            <ScrollView
-              contentContainerStyle={styles.photoRail}
-              horizontal
-              showsHorizontalScrollIndicator={false}>
-              {photoAccents.map((accent, index) => (
-                <PhotoCard accent={accent} event={event} index={index} key={accent} />
-              ))}
-            </ScrollView>
-          </Section>
+          {!mockEvent ? (
+            <Section title="Photo Gallery">
+              <PhotoRail eventId={Number(event.id)} name={event.title} />
+            </Section>
+          ) : null}
+
+          {!mockEvent ? (
+            <Section title="Reviews">
+              <ReviewsSection eventId={Number(event.id)} />
+            </Section>
+          ) : null}
 
           <Section title="External Links">
             {event.sourceUrl ? (
@@ -223,28 +252,6 @@ function Section({ children, title }: { children: React.ReactNode; title: string
     <View style={styles.section}>
       <ThemedText style={styles.sectionTitle}>{title}</ThemedText>
       {children}
-    </View>
-  );
-}
-
-function PhotoCard({
-  accent,
-  event,
-  index,
-}: {
-  accent: string;
-  event: OffmapEvent;
-  index: number;
-}) {
-  return (
-    <View style={[styles.photoCard, { backgroundColor: accent }]}>
-      <View style={styles.photoShade} />
-      <View style={styles.photoLight} />
-      <View style={styles.photoTable} />
-      <View style={[styles.photoDetail, { left: 22 + index * 10 }]} />
-      <ThemedText style={styles.photoCaption}>
-        {index === 0 ? event.venueName : index === 1 ? event.category : 'Event atmosphere'}
-      </ThemedText>
     </View>
   );
 }
@@ -335,6 +342,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  heroActions: {
+    flexDirection: 'row',
+    gap: 6,
   },
   saveButton: {
     alignItems: 'center',
@@ -487,59 +498,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     lineHeight: 16,
-  },
-  photoRail: {
-    gap: 12,
-    paddingRight: 20,
-  },
-  photoCard: {
-    width: 210,
-    height: 144,
-    overflow: 'hidden',
-    borderRadius: 10,
-  },
-  photoShade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 58,
-    backgroundColor: 'rgba(6, 26, 50, 0.42)',
-  },
-  photoLight: {
-    position: 'absolute',
-    top: 18,
-    right: 24,
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: 'rgba(238, 244, 237, 0.38)',
-  },
-  photoTable: {
-    position: 'absolute',
-    left: 20,
-    right: 20,
-    bottom: 36,
-    height: 22,
-    borderRadius: 12,
-    backgroundColor: 'rgba(238, 244, 237, 0.38)',
-  },
-  photoDetail: {
-    position: 'absolute',
-    bottom: 74,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(238, 244, 237, 0.48)',
-  },
-  photoCaption: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 12,
-    color: Palette.mintCream,
-    fontSize: 13,
-    fontWeight: '700',
   },
   externalLink: {
     alignItems: 'center',

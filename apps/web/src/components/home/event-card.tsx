@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import Link from 'next/link';
 import { MapPinIcon } from '@phosphor-icons/react/ssr';
 
@@ -8,6 +9,7 @@ import { formatEventDateTime } from '@offmap/shared';
 import type { OffmapEvent } from '@offmap/shared';
 
 import { CategoryIcon } from '@/lib/icons';
+import { BeenButton } from '@/components/ui/been-button';
 import { FavoriteButton } from '@/components/ui/favorite-button';
 import styles from '@/components/ui/media-card.module.css';
 
@@ -35,7 +37,7 @@ export function EventCard({ event, onFavoriteChange }: EventCardProps) {
             // eslint-disable-next-line @next/next/no-img-element
             <img src={event.imageUrl!} alt="" loading="lazy" onError={() => setImageFailed(true)} />
           ) : (
-            <div className={styles.fallback} style={{ background: `var(--color-${accent}-soft)` }}>
+            <div className={styles.fallback} style={{ '--fallback-tint': `var(--color-${accent}-soft)` } as CSSProperties}>
               {event.category ? <CategoryIcon category={event.category.id} size={36} /> : <MapPinIcon weight="duotone" size={36} />}
             </div>
           )}
@@ -47,6 +49,7 @@ export function EventCard({ event, onFavoriteChange }: EventCardProps) {
         </span>
       </Link>
       <FavoriteButton kind="event" id={event.id} onChange={onFavoriteChange} />
+      <BeenButton kind="event" id={event.id} />
     </div>
   );
 }

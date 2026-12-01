@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { UserIdentity } from '@supabase/supabase-js';
 
@@ -109,6 +110,14 @@ export function AccountExperience({ email, phone }: AccountExperienceProps) {
       </section>
 
       {error ? <p className={styles.error}>{error}</p> : null}
+
+      <section className={styles.section}>
+        <h2 className={styles.sectionTitle}>Feature requests & bugs</h2>
+        <p className={styles.hint}>Vote up what matters most, or share a new idea or bug.</p>
+        <Link href="/feedback" className={styles.linkButton}>
+          Open the board
+        </Link>
+      </section>
 
       <section className={styles.section}>
         <h2 className={styles.sectionTitle}>Delete account</h2>

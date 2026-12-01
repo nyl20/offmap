@@ -3,22 +3,29 @@
 import { useEffect, useRef, useState } from 'react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import type { FeatureCollection, Point } from 'geojson';
-import { MapTrifoldIcon, PaintBrushIcon, XIcon } from '@phosphor-icons/react/ssr';
+import type { FeatureCollection, LineString, Point } from 'geojson';
+import { MapTrifoldIcon, PaintBrushIcon, RoadHorizonIcon, XIcon } from '@phosphor-icons/react/ssr';
 
 import type { VenueRow } from '@offmap/db';
 
 import { EmptyState } from '@/components/ui/empty-state';
+import { useMarketConfig } from '@/lib/market-context';
+import type { DirectionsRoute } from '@/lib/directions';
+import { reverseGeocode, type GeocodeSuggestion } from '@/lib/geocoding';
+import { MapToolRail } from './map-tool-rail';
 import { PointPreviewCard } from './point-preview-card';
+import { RoutePlannerPopup, type PickTarget } from './route-planner-popup';
 import styles from './map-view.module.css';
-
-// Manhattan/Brooklyn waterfront — matches the reference mockup's default
-// viewport (Lower Manhattan / Chelsea / DUMBO all in frame).
-const NYC_CENTER: [number, number] = [-73.99, 40.72];
 
 const SOURCE_ID = 'venues';
 const EVENT_SOURCE_ID = 'event-pins';
 const DRAW_SOURCE_ID = 'draw-shape';
+const ROUTE_SOURCE_ID = 'route-lines';
+const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
+
+// Static in both themes — globals.css never overrides --color-gold for
+// light mode either, so there's no theme-driven variant to track here.
+const ENDPOINT_END_COLOR = '#f0a93e';
 
 // Minimum points captured on release for a stroke to count as a real shape
 // rather than an accidental click/tiny jitter.
@@ -32,7 +39,7 @@ const MIN_DRAW_POINTS = 3;
 // to this 27px cursor.
 const PAINTBRUSH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns='http://www.w3.org/2000/svg' width='27' height='27' viewBox='0 0 256 256'>` +
-    `<path d='M232,32a8,8,0,0,0-8-8c-44.08,0-89.31,49.71-114.43,82.63A60,60,0,0,0,32,164c0,30.88-19.54,44.73-20.47,45.37A8,8,0,0,0,16,224H92a60,60,0,0,0,57.37-77.57C182.3,121.31,232,76.08,232,32ZM124.42,113.55q5.14-6.66,10.09-12.55A76.23,76.23,0,0,1,155,121.49q-5.9,4.94-12.55,10.09A60.54,60.54,0,0,0,124.42,113.55Zm42.7-2.68a92.57,92.57,0,0,0-22-22c31.78-34.53,55.75-45,69.9-47.91C212.17,55.12,201.65,79.09,167.12,110.87Z' fill='none' stroke='#1A2036' stroke-width='10' stroke-linejoin='round' stroke-linecap='round'/>` +
+    `<path d='M232,32a8,8,0,0,0-8-8c-44.08,0-89.31,49.71-114.43,82.63A60,60,0,0,0,32,164c0,30.88-19.54,44.73-20.47,45.37A8,8,0,0,0,16,224H92a60,60,0,0,0,57.37-77.57C182.3,121.31,232,76.08,232,32ZM124.42,113.55q5.14-6.66,10.09-12.55A76.23,76.23,0,0,1,155,121.49q-5.9,4.94-12.55,10.09A60.54,60.54,0,0,0,124.42,113.55Zm42.7-2.68a92.57,92.57,0,0,0-22-22c31.78-34.53,55.75-45,69.9-47.91C212.17,55.12,201.65,79.09,167.12,110.87Z' fill='none' stroke='#25150A' stroke-width='10' stroke-linejoin='round' stroke-linecap='round'/>` +
     `</svg>`
 )}") 3 23, crosshair`;
 
@@ -72,10 +79,10 @@ export type EventPin = { eventId: number; venueId: number; lat: number; lng: num
 // source of truth, different mechanism.
 function getMapPaintColors() {
   const isLight = document.documentElement.dataset.theme === 'light';
-  const pinColor = isLight ? '#437742' : '#8DE9D5';
+  const pinColor = isLight ? '#437742' : '#935ABF';
   return {
     clusterColor: isLight ? '#97acc8' : '#9AA8E8',
-    clusterTextColor: isLight ? '#10261f' : '#1A2036',
+    clusterTextColor: isLight ? '#10261f' : '#25150A',
     pinColor,
     // A one-off event's location, not a standalone place — a warm amber so
     // it reads as "temporary" against the permanent pins' green/teal.
@@ -110,8 +117,58 @@ function toEventFeatureCollection(pins: EventPin[]): FeatureCollection<Point, Ev
   };
 }
 
+type RouteProperties = { routeId: string; isPrimary: boolean };
+
+function buildRouteFeatureCollection(routes: DirectionsRoute[], selectedId: string): FeatureCollection<LineString, RouteProperties> {
+  return {
+    type: 'FeatureCollection',
+    features: routes.map((route) => ({
+      type: 'Feature',
+      properties: { routeId: route.id, isPrimary: route.id === selectedId },
+      geometry: { type: 'LineString', coordinates: route.coordinates.map((p) => [p.lng, p.lat]) },
+    })),
+  };
+}
+
+type EndpointProperties = { role: 'start' | 'end'; label: string };
+
+function toEndpointsFeatureCollection(endpoints: {
+  start: GeocodeSuggestion | null;
+  end: GeocodeSuggestion | null;
+}): FeatureCollection<Point, EndpointProperties> {
+  const features: FeatureCollection<Point, EndpointProperties>['features'] = [];
+  if (endpoints.start) {
+    features.push({
+      type: 'Feature',
+      properties: { role: 'start', label: 'A' },
+      geometry: { type: 'Point', coordinates: [endpoints.start.lng, endpoints.start.lat] },
+    });
+  }
+  if (endpoints.end) {
+    features.push({
+      type: 'Feature',
+      properties: { role: 'end', label: 'B' },
+      geometry: { type: 'Point', coordinates: [endpoints.end.lng, endpoints.end.lat] },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+/** Which spatial tool is currently narrowing the map's pins — a hand-drawn
+ * area, or proximity to a chosen route. Mutually exclusive by construction:
+ * there's no state representing both at once. */
+export type SpatialFilter =
+  | { kind: 'polygon'; ring: { lat: number; lng: number }[] }
+  | { kind: 'route'; path: { lat: number; lng: number }[] };
+
 type MapViewProps = {
   venues: VenueRow[];
+  /** The full, unfiltered venue list for this market — distinct from
+   * `venues` above (which already reflects the map's own category/search
+   * filtering, so museums could be filtered out of it entirely). Used only
+   * by the route popup's location search, which should always be able to
+   * find any venue regardless of what's currently filtered on the map. */
+  allVenues: VenueRow[];
   /** One-off event locations — never a standalone place, shown as a visually
    * distinct pin only while their event is upcoming (see EventPin). */
   eventPins: EventPin[];
@@ -127,27 +184,33 @@ type MapViewProps = {
   onPointClick: (venue: VenueRow, originRect: DOMRect) => void;
   /** An event pin was clicked and should navigate straight to that event. */
   onEventPinClick: (eventId: number) => void;
-  /** Fired once when a freehand-drawn shape completes (a closed ring, first
-   * point duplicated at the end), and once with `null` when the draw tool's
-   * X button clears it. Whether a stroke is currently in progress is not
-   * exposed — that's fully self-contained in here (button icon, cursor, and
-   * all the mouse-event wiring). */
-  onPolygonChange: (polygon: { lat: number; lng: number }[] | null) => void;
+  /** Fired whenever the active spatial tool (draw or route) changes what it's
+   * narrowing the map to, and with `null` when cleared. Only one of the two
+   * rail tools is ever active at a time — activating either one clears the
+   * other, fully self-contained in here (button icons, cursor, popup, and
+   * all the map-layer/mouse-event wiring). */
+  onSpatialFilterChange: (filter: SpatialFilter | null) => void;
 };
 
 export function MapView({
   venues,
+  allVenues,
   eventPins,
   onMoveEnd,
   onClusterClick,
   onViewportVenuesChange,
   onPointClick,
   onEventPinClick,
-  onPolygonChange,
+  onSpatialFilterChange,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const loadedRef = useRef(false);
+  // A ref (not the raw value) so the mount effect below — deps: [] — can
+  // read "whichever market was selected at mount" without needing to list
+  // it as a dependency (refs don't trigger exhaustive-deps).
+  const marketConfig = useMarketConfig();
+  const marketConfigRef = useRef(marketConfig);
   const venuesRef = useRef(venues);
   const venuesByIdRef = useRef<Map<number, VenueRow>>(new Map());
   const eventPinsRef = useRef(eventPins);
@@ -176,9 +239,49 @@ export function MapView({
   const startDrawRef = useRef<() => void>(() => {});
   const resetDrawRef = useRef<() => void>(() => {});
 
+  // Route tool state. Unlike the draw tool, submitting the route popup and
+  // reselecting an alternate route don't need raw mousedown/mousemove
+  // wiring — both just set data on a GeoJSON source — so this reads
+  // mapRef.current directly from render scope instead of needing its own
+  // startXRef-style indirection into the mount-once effect.
+  const [routePopupOpen, setRoutePopupOpen] = useState(false);
+  const [routeActive, setRouteActive] = useState(false);
+  const routeStateRef = useRef<{ routes: DirectionsRoute[]; selectedId: string } | null>(null);
+
+  // "Pick a point on the map" for the route popup's start/end fields.
+  // pickTargetRef is read inside the mount-once effect's click handler
+  // (same staleness reasoning as drawModeRef); pickTarget (state) exists to
+  // drive the cursor and the popup's own step-aside-into-a-banner render.
+  const pickTargetRef = useRef<PickTarget>(null);
+  const [pickTarget, setPickTargetState] = useState<PickTarget>(null);
+  // The route popup's current start/end selections, mirrored up here (via
+  // its onEndpointsChange prop) purely so the "A"/"B" markers can be kept
+  // in sync in real time — the popup itself remains the form's source of
+  // truth for submission.
+  const [endpoints, setEndpoints] = useState<{ start: GeocodeSuggestion | null; end: GeocodeSuggestion | null }>({
+    start: null,
+    end: null,
+  });
+  // A resolved map-click result waiting to be applied to whichever field it
+  // targets — handed to the popup as a prop; cleared whenever a fresh popup
+  // is opened so a stale pick never silently reapplies on remount.
+  const [pickedResult, setPickedResult] = useState<{ role: 'start' | 'end'; point: GeocodeSuggestion } | null>(null);
+
   function setDrawMode(next: DrawMode) {
     drawModeRef.current = next;
     setDrawModeState(next);
+  }
+
+  function setPickTarget(next: PickTarget) {
+    pickTargetRef.current = next;
+    setPickTargetState(next);
+  }
+
+  // Both the draw tool and the point-picker suspend the map's normal click
+  // interactions (pin/cluster navigation, hover previews) while active, so
+  // every one of those handlers shares this one check.
+  function isMapInteractionSuspended() {
+    return drawModeRef.current === 'drawing' || pickTargetRef.current !== null;
   }
 
   function scheduleClose() {
@@ -197,6 +300,16 @@ export function MapView({
     venuesRef.current = venues;
     venuesByIdRef.current = new Map(venues.map((v) => [v.id, v]));
   }, [venues]);
+
+  // Re-centers on every market switch (not just mount) — matches the admin
+  // review tool's map.jumpTo() on its own market dropdown. The map is never
+  // bounded (no maxBounds anywhere in this file) — a user can still freely
+  // pan away from this point afterward; only the initial jump is driven by
+  // the switcher.
+  useEffect(() => {
+    marketConfigRef.current = marketConfig;
+    mapRef.current?.jumpTo({ center: marketConfig.mapCenter, zoom: marketConfig.mapZoom });
+  }, [marketConfig]);
 
   useEffect(() => {
     eventPinsRef.current = eventPins;
@@ -235,8 +348,8 @@ export function MapView({
         // Light streets style (route shields, transit/POI icons, labeled
         // neighborhoods) — matches the reference mockup, not a dark map.
         style: 'mapbox://styles/mapbox/streets-v12',
-        center: NYC_CENTER,
-        zoom: 12.5,
+        center: marketConfigRef.current.mapCenter,
+        zoom: marketConfigRef.current.mapZoom,
       });
     } catch (err) {
       console.error('Mapbox failed to initialize', err);
@@ -384,7 +497,7 @@ export function MapView({
       });
 
       map.on('click', 'event-point', (e) => {
-        if (drawModeRef.current === 'drawing') return;
+        if (isMapInteractionSuspended()) return;
         const eventId = e.features?.[0]?.properties?.eventId;
         if (eventId == null) return;
         setHoverPreview(null);
@@ -420,8 +533,113 @@ export function MapView({
         paint: { 'line-color': mapColors.drawColor, 'line-width': 2, 'line-opacity': 0.9 },
       });
 
+      // Route planner's primary + alternate lines. Both inserted with an
+      // explicit beforeId so routes always paint beneath venue/event pins —
+      // pins stay legible where they cross a route line.
+      map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer(
+        {
+          id: 'route-line-alt',
+          type: 'line',
+          source: ROUTE_SOURCE_ID,
+          filter: ['==', ['get', 'isPrimary'], false],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          // Same hue as the primary route/pins, just visually de-emphasized
+          // — "that color but a bit greyed out", not a different color.
+          paint: { 'line-color': mapColors.pinColor, 'line-width': 4, 'line-opacity': 0.35 },
+        },
+        'unclustered-point-shadow'
+      );
+      map.addLayer(
+        {
+          id: 'route-line-primary',
+          type: 'line',
+          source: ROUTE_SOURCE_ID,
+          filter: ['==', ['get', 'isPrimary'], true],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': mapColors.pinColor, 'line-width': 5, 'line-opacity': 0.95 },
+        },
+        'unclustered-point-shadow'
+      );
+
+      // Clicking a de-emphasized alternate promotes it to the selected
+      // route — swaps which line reads as "primary" and re-filters the
+      // visible pins to whatever's now closest to it.
+      map.on('click', 'route-line-alt', (e) => {
+        if (isMapInteractionSuspended()) return;
+        const routeId = e.features?.[0]?.properties?.routeId as string | undefined;
+        const state = routeStateRef.current;
+        if (!routeId || !state || state.selectedId === routeId) return;
+        state.selectedId = routeId;
+        const source = map.getSource(ROUTE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+        source?.setData(buildRouteFeatureCollection(state.routes, routeId));
+        const selected = state.routes.find((r) => r.id === routeId);
+        if (selected) onSpatialFilterChange({ kind: 'route', path: selected.coordinates });
+      });
+
+      // Route endpoint "A"/"B" markers. No beforeId — appended last, so
+      // they paint above venue/event pins and route lines, always legible
+      // regardless of pin density underneath.
+      map.addSource(ROUTE_ENDPOINTS_SOURCE_ID, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({
+        id: 'route-endpoint-circle',
+        type: 'circle',
+        source: ROUTE_ENDPOINTS_SOURCE_ID,
+        paint: {
+          'circle-color': ['match', ['get', 'role'], 'start', mapColors.pinColor, ENDPOINT_END_COLOR],
+          'circle-radius': 11,
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#ffffff',
+        },
+      });
+      map.addLayer({
+        id: 'route-endpoint-label',
+        type: 'symbol',
+        source: ROUTE_ENDPOINTS_SOURCE_ID,
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Open Sans Semibold', 'Arial Unicode MS Bold'],
+          'text-size': 11,
+          'text-allow-overlap': true,
+        },
+        paint: { 'text-color': '#ffffff' },
+      });
+
+      // Resolves a "pick on map" click to a label via reverse geocoding,
+      // falling back to a plain coordinate label if Mapbox has nothing at
+      // that exact spot (open water, etc.) rather than failing the pick.
+      async function resolveMapPick(role: 'start' | 'end', point: { lat: number; lng: number }) {
+        let resolved: GeocodeSuggestion | null = null;
+        try {
+          resolved = await reverseGeocode(point);
+        } catch (err) {
+          console.error('reverseGeocode failed', err);
+        }
+        setPickedResult({
+          role,
+          point: resolved ?? {
+            id: `pin-${role}-${Date.now()}`,
+            label: `Dropped pin (${point.lat.toFixed(4)}, ${point.lng.toFixed(4)})`,
+            lat: point.lat,
+            lng: point.lng,
+          },
+        });
+      }
+
+      // The generic (not layer-scoped) click handler for "pick a point on
+      // the map" — deliberately not filtered to a layer, since the user
+      // should be able to drop a pin anywhere, including on top of an
+      // existing venue pin or cluster (those handlers no-op during a pick
+      // via isMapInteractionSuspended, same as they already do mid-draw).
+      map.on('click', (e) => {
+        const target = pickTargetRef.current;
+        if (!target) return;
+        setPickTarget(null);
+        resolveMapPick(target, { lat: e.lngLat.lat, lng: e.lngLat.lng });
+      });
+
       map.on('click', 'clusters', (e) => {
-        if (drawModeRef.current === 'drawing') return;
+        if (isMapInteractionSuspended()) return;
         const [feature] = map.queryRenderedFeatures(e.point, { layers: ['clusters'] });
         const clusterId = feature?.properties?.cluster_id;
         const pointCount = (feature?.properties?.point_count as number | undefined) ?? 1000;
@@ -441,7 +659,7 @@ export function MapView({
       });
 
       map.on('click', 'unclustered-point', (e) => {
-        if (drawModeRef.current === 'drawing') return;
+        if (isMapInteractionSuspended()) return;
         const id = e.features?.[0]?.properties?.id;
         if (id == null) return;
         const venue = venuesByIdRef.current.get(id);
@@ -457,7 +675,7 @@ export function MapView({
       });
 
       map.on('mousemove', 'unclustered-point', (e) => {
-        if (drawModeRef.current === 'drawing') return;
+        if (isMapInteractionSuspended()) return;
         // Moving over any pin means the mouse hasn't actually left the
         // hover area — cancel a close that started on the way here (e.g.
         // re-entering the same pin, or arriving at a different one).
@@ -489,16 +707,16 @@ export function MapView({
         scheduleClose();
       });
 
-      for (const layer of ['clusters', 'unclustered-point', 'event-point']) {
+      for (const layer of ['clusters', 'unclustered-point', 'event-point', 'route-line-alt']) {
         // Unguarded, these fight the draw tool's cursor: crossing a pin
         // mid-stroke would flip it to 'pointer' on enter and '' on leave,
         // stomping the paintbrush cursor set in handleStartDraw below.
         map.on('mouseenter', layer, () => {
-          if (drawModeRef.current === 'drawing') return;
+          if (isMapInteractionSuspended()) return;
           map.getCanvas().style.cursor = 'pointer';
         });
         map.on('mouseleave', layer, () => {
-          if (drawModeRef.current === 'drawing') return;
+          if (isMapInteractionSuspended()) return;
           map.getCanvas().style.cursor = '';
         });
       }
@@ -591,7 +809,7 @@ export function MapView({
       document.removeEventListener('keydown', handleDrawEscape);
       map.off('mousedown', handleDrawMouseDown);
       setDrawMode('active');
-      onPolygonChange(closedRing);
+      onSpatialFilterChange({ kind: 'polygon', ring: closedRing });
     }
 
     function handleDrawMouseUp() {
@@ -639,7 +857,7 @@ export function MapView({
       document.removeEventListener('keydown', handleDrawEscape);
       map.off('mousedown', handleDrawMouseDown);
       setDrawMode('idle');
-      onPolygonChange(null);
+      onSpatialFilterChange(null);
     }
 
     startDrawRef.current = handleStartDraw;
@@ -663,6 +881,15 @@ export function MapView({
       map.setPaintProperty('draw-stroke-line', 'line-color', colors.drawColor);
       map.setPaintProperty('draw-polygon-fill', 'fill-color', colors.drawColor);
       map.setPaintProperty('draw-polygon-outline', 'line-color', colors.drawColor);
+      map.setPaintProperty('route-line-primary', 'line-color', colors.pinColor);
+      map.setPaintProperty('route-line-alt', 'line-color', colors.pinColor);
+      map.setPaintProperty('route-endpoint-circle', 'circle-color', [
+        'match',
+        ['get', 'role'],
+        'start',
+        colors.pinColor,
+        ENDPOINT_END_COLOR,
+      ]);
     });
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
@@ -698,6 +925,94 @@ export function MapView({
     source?.setData(toEventFeatureCollection(eventPins));
   }, [eventPins]);
 
+  // Keeps the "A"/"B" endpoint markers in sync with whatever the route
+  // popup currently holds — set via its onEndpointsChange prop, so a marker
+  // appears the instant either field resolves, by typing or by map-pick,
+  // not only once a route is actually found.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
+    const source = map.getSource(ROUTE_ENDPOINTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+    source?.setData(toEndpointsFeatureCollection(endpoints));
+  }, [endpoints]);
+
+  // Crosshair cursor while a map click is armed to resolve a pick — doesn't
+  // need the mount-once effect's indirection since it only touches cursor
+  // style, not event-listener registration.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.getCanvas().style.cursor = pickTarget ? 'crosshair' : '';
+  }, [pickTarget]);
+
+  // Called once the route popup finds a route. Doesn't need the draw tool's
+  // startXRef indirection — just sets data on an already-created source via
+  // the stable mapRef, so it can live here in render scope.
+  function handleRouteFound(routes: DirectionsRoute[]) {
+    const map = mapRef.current;
+    if (!map || routes.length === 0) return;
+    const selectedId = routes[0].id;
+    routeStateRef.current = { routes, selectedId };
+    const source = map.getSource(ROUTE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+    source?.setData(buildRouteFeatureCollection(routes, selectedId));
+    setRouteActive(true);
+    setRoutePopupOpen(false);
+    onSpatialFilterChange({ kind: 'route', path: routes[0].coordinates });
+  }
+
+  function clearRoute() {
+    const map = mapRef.current;
+    routeStateRef.current = null;
+    const source = map?.getSource(ROUTE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+    source?.setData({ type: 'FeatureCollection', features: [] });
+    setRouteActive(false);
+    setEndpoints({ start: null, end: null });
+    onSpatialFilterChange(null);
+  }
+
+  // Closing without having found a route — unlike handleRouteFound, there's
+  // nothing worth keeping, so this resets every bit of the route tool's
+  // scratch state (an in-progress pick included).
+  function handleRoutePopupClose() {
+    setRoutePopupOpen(false);
+    setPickTarget(null);
+    setPickedResult(null);
+    setEndpoints({ start: null, end: null });
+  }
+
+  function handleEndpointsChange(start: GeocodeSuggestion | null, end: GeocodeSuggestion | null) {
+    setEndpoints({ start, end });
+  }
+
+  // Rail tools are mutually exclusive by construction (SpatialFilter is a
+  // discriminated union) — activating one tears down whatever state the
+  // other has, committed or merely in progress.
+  function handleDrawToolClick() {
+    if (drawMode === 'idle') {
+      handleRoutePopupClose();
+      if (routeStateRef.current) clearRoute();
+      startDrawRef.current();
+    } else {
+      resetDrawRef.current();
+    }
+  }
+
+  function handleRouteToolClick() {
+    if (routePopupOpen) {
+      handleRoutePopupClose();
+      return;
+    }
+    if (routeActive) {
+      clearRoute();
+      return;
+    }
+    if (drawMode !== 'idle') resetDrawRef.current();
+    // Guards against a stale pick from a previous session silently
+    // reapplying to the freshly (re)mounted popup's fields.
+    setPickedResult(null);
+    setRoutePopupOpen(true);
+  }
+
   if (failed) {
     return (
       <div className={styles.map}>
@@ -713,15 +1028,40 @@ export function MapView({
   return (
     <div className={styles.mapWrap}>
       <div ref={containerRef} className={styles.map} />
-      <button
-        type="button"
-        className={`${styles.drawButton} ${drawMode !== 'idle' ? styles.drawButtonActive : ''}`}
-        aria-label={drawMode === 'idle' ? 'Draw an area to filter the map' : 'Clear drawn area'}
-        aria-pressed={drawMode !== 'idle'}
-        onClick={() => (drawMode === 'idle' ? startDrawRef.current() : resetDrawRef.current())}
-      >
-        {drawMode === 'idle' ? <PaintBrushIcon weight="bold" size={18} /> : <XIcon weight="bold" size={18} />}
-      </button>
+      <MapToolRail
+        tools={[
+          {
+            key: 'draw',
+            label: drawMode === 'idle' ? 'Draw an area to filter the map' : 'Clear drawn area',
+            icon: drawMode === 'idle' ? <PaintBrushIcon weight="bold" size={18} /> : <XIcon weight="bold" size={18} />,
+            active: drawMode !== 'idle',
+            onClick: handleDrawToolClick,
+          },
+          {
+            key: 'route',
+            label: routeActive || routePopupOpen ? 'Clear route' : 'Plan a route and show nearby places',
+            icon:
+              routeActive || routePopupOpen ? (
+                <XIcon weight="bold" size={18} />
+              ) : (
+                <RoadHorizonIcon weight="bold" size={18} />
+              ),
+            active: routeActive || routePopupOpen,
+            onClick: handleRouteToolClick,
+          },
+        ]}
+      />
+      {routePopupOpen ? (
+        <RoutePlannerPopup
+          onClose={handleRoutePopupClose}
+          onRouteFound={handleRouteFound}
+          venues={allVenues}
+          pickTarget={pickTarget}
+          onRequestPick={setPickTarget}
+          pickedResult={pickedResult}
+          onEndpointsChange={handleEndpointsChange}
+        />
+      ) : null}
       {hoverPreview ? (
         <div
           ref={anchorRef}

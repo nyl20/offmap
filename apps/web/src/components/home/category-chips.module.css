@@ -3,6 +3,12 @@
   gap: 20px;
   overflow-x: auto;
   padding: 4px 0 22px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.row::-webkit-scrollbar {
+  display: none;
 }
 
 .chip {
@@ -28,7 +34,17 @@
   color: var(--color-text-secondary);
   background: var(--color-bg-elevated);
   border: 1.5px solid var(--color-border);
-  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.chip:hover .circle {
+  transform: scale(1.115);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip:hover .circle {
+    transform: none;
+  }
 }
 
 .circleActive {

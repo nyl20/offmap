@@ -1,52 +1,96 @@
 .page {
   padding: 24px 0 60px;
-  max-width: 760px;
+  max-width: 1080px;
 }
 
-.body {
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+}
+
+.breadcrumbs a {
+  color: var(--color-text-secondary);
+}
+
+.breadcrumbs a:hover {
+  color: var(--color-text);
+}
+
+.crumbSep {
+  margin-left: 6px;
+  color: var(--color-text-tertiary);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 400px 1fr;
+  gap: 32px;
+  align-items: start;
   padding-top: 20px;
+}
+
+.media {
+  position: sticky;
+  top: calc(var(--header-height) + 24px);
+}
+
+.addPhotoRow {
+  margin-top: 12px;
+}
+
+.main {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .media {
+    position: static;
+  }
+}
+
+.pillRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .title {
   font-size: 30px;
   font-weight: 800;
   line-height: 1.2;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   text-wrap: balance;
 }
 
-.venueRow {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  color: var(--color-text-secondary);
+.organizer {
+  margin: 0 0 20px;
   font-size: 14.5px;
   font-weight: 500;
-  line-height: 1.4;
-  margin-bottom: 24px;
-}
-
-.venueRow svg {
-  flex: none;
-  margin-top: 2px;
-  color: var(--icon-line, var(--color-text-tertiary));
-}
-
-.venueRow b {
-  color: var(--color-text);
-  font-weight: 700;
+  color: var(--color-text-secondary);
 }
 
 .factGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  margin-bottom: 28px;
+  margin-bottom: 16px;
   max-width: 420px;
 }
 
 .section {
-  margin-bottom: 26px;
+  margin: 26px 0;
 }
 
 .section h4 {
@@ -62,6 +106,56 @@
   margin: 0;
   font-size: 15px;
   line-height: 1.65;
-  color: #d5daee;
+  color: var(--color-text-secondary);
   max-width: 640px;
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.venueName {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.panelAddress {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.panelAddress span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--color-text-tertiary);
+}
+
+.directionsBtn {
+  margin-top: 14px;
+}
+
+.sourceLine {
+  margin: 16px 0 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+}
+
+.sourceLine a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-weight: 700;
+}
+
+.sourceLine a:hover {
+  color: var(--color-text);
 }

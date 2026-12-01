@@ -1,0 +1,43 @@
+/* Left-aligned with .overlay (map-filters-overlay.module.css, left:16px) so
+   this rail sits directly under the "All" pill, the overlay's leftmost
+   item. top:112px clears the overlay's search row + pill row — a fixed
+   offset is safe since both pill-row variants (plain categories vs.
+   active-category-with-subcategories) share the same .pills/.pill classes,
+   so the overlay's height never actually varies. */
+.rail {
+  position: absolute;
+  z-index: 3;
+  left: 16px;
+  top: 112px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Same visual treatment the draw button used on its own (formerly
+   map-view.module.css's .drawButton) — now shared by every tool in the rail. */
+.toolButton {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  background: var(--color-map-panel-bg);
+  backdrop-filter: blur(8px);
+  color: var(--icon-line, #c7cde4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.toolButton:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+
+.toolButtonActive {
+  background: var(--icon-fill, var(--color-mint));
+  color: var(--color-on-fill, #fffdf6);
+  border-color: transparent;
+}

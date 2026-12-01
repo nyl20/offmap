@@ -7,8 +7,11 @@
 // EVENTBRITE_TOKEN is kept in .env for future use if they restore the API.
 
 
-export const name   = 'eventbrite';
-export const envKey = null; // HTML scraping — no token needed
+import { getMarket, inBbox } from '../config/markets.js';
+
+export const name    = 'eventbrite';
+export const envKey  = null; // HTML scraping — no token needed
+export const markets = ['nyc', 'metro-detroit']; // confirmed live: eventbrite.com/d/mi--detroit/events/ exists, same __SERVER_DATA__ shape
 
 const BROWSER_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -16,20 +19,16 @@ const BROWSER_HEADERS = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
-// Multiple category pages — each returns up to 40 events
-const PAGES = [
-  'https://www.eventbrite.com/d/ny--new-york/events/',
-  'https://www.eventbrite.com/d/ny--new-york/free--events/',
-  'https://www.eventbrite.com/d/ny--new-york/music--events/',
-  'https://www.eventbrite.com/d/ny--new-york/food-and-drink--events/',
-  'https://www.eventbrite.com/d/ny--new-york/arts--events/',
-  'https://www.eventbrite.com/d/ny--new-york/nightlife--events/',
-];
-
-const NYC = { minLng: -74.26, maxLng: -73.70, minLat: 40.49, maxLat: 40.92 };
-function inNYC(lat, lng) {
-  return lat >= NYC.minLat && lat <= NYC.maxLat && lng >= NYC.minLng && lng <= NYC.maxLng;
+// Eventbrite's per-city URL path segment — each returns up to 40 events per category page
+const CITY_PATHS = { nyc: 'ny--new-york', 'metro-detroit': 'mi--detroit' };
+const CATEGORY_SLUGS = ['events', 'free--events', 'music--events', 'food-and-drink--events', 'arts--events', 'nightlife--events'];
+function buildPages(marketSlug) {
+  const cityPath = CITY_PATHS[marketSlug];
+  return CATEGORY_SLUGS.map(slug => `https://www.eventbrite.com/d/${cityPath}/${slug}/`);
 }
+
+const FALLBACK_CITY   = { nyc: 'New York', 'metro-detroit': 'Detroit' };
+const FALLBACK_REGION = { nyc: 'NY',       'metro-detroit': 'MI' };
 
 function extractServerData(html) {
   const start = html.indexOf('window.__SERVER_DATA__');
@@ -44,7 +43,7 @@ function extractServerData(html) {
   try { return JSON.parse(html.slice(brace, end)); } catch { return null; }
 }
 
-function normalizeItem(item) {
+function normalizeItem(item, marketSlug, marketConfig) {
   if (!item?.name || !item?.url || !item?.startDate) return null;
 
   const loc    = item.location;
@@ -52,8 +51,8 @@ function normalizeItem(item) {
   const geo    = loc?.geo ?? {};
 
   const street   = addr.streetAddress ?? '';
-  const city     = addr.addressLocality ?? 'New York';
-  const region   = addr.addressRegion ?? 'NY';
+  const city     = addr.addressLocality ?? FALLBACK_CITY[marketSlug];
+  const region   = addr.addressRegion ?? FALLBACK_REGION[marketSlug];
   const zip      = addr.postalCode ?? '';
   const fullAddr = street
     ? `${street}, ${city}, ${region} ${zip}`.trim()
@@ -61,7 +60,7 @@ function normalizeItem(item) {
 
   const lat       = geo.latitude  ? parseFloat(geo.latitude)  : null;
   const lng       = geo.longitude ? parseFloat(geo.longitude) : null;
-  const hasCoords = lat != null && lng != null && inNYC(lat, lng);
+  const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox);
 
   const startTime = item.startDate.includes('T') ? item.startDate : `${item.startDate}T00:00:00`;
   const endTime   = item.endDate
@@ -85,7 +84,7 @@ function normalizeItem(item) {
     venue_lng:     hasCoords ? lng : null,
     start_time:    startTime,
     end_time:      endTime,
-    timezone:      'America/New_York',
+    timezone:      marketConfig.timezone,
     category:      null,
     tags:          [],
     description:   item.description?.slice(0, 500) ?? null,
@@ -99,34 +98,36 @@ function normalizeItem(item) {
   };
 }
 
-export async function fetchEvents() {
+export async function fetchEvents(marketSlug = 'nyc') {
+  const marketConfig = getMarket(marketSlug);
+  const pages = buildPages(marketSlug);
   const rows = [];
   const seen = new Set();
 
-  for (const pageUrl of PAGES) {
+  for (const pageUrl of pages) {
     let html;
     try {
       const res = await fetch(pageUrl, { headers: BROWSER_HEADERS });
-      if (!res.ok) { console.warn(`[eventbrite] ${pageUrl.slice(36)} → HTTP ${res.status}`); continue; }
+      if (!res.ok) { console.warn(`[eventbrite] ${pageUrl} → HTTP ${res.status}`); continue; }
       html = await res.text();
     } catch (err) {
-      console.warn(`[eventbrite] ${pageUrl.slice(36)} fetch failed: ${err.message}`);
+      console.warn(`[eventbrite] ${pageUrl} fetch failed: ${err.message}`);
       continue;
     }
 
     const data  = extractServerData(html);
-    if (!data) { console.warn(`[eventbrite] no SERVER_DATA on ${pageUrl.slice(36)}`); continue; }
+    if (!data) { console.warn(`[eventbrite] no SERVER_DATA on ${pageUrl}`); continue; }
 
     const items = data.jsonld?.[0]?.itemListElement ?? [];
     let added   = 0;
     for (const { item } of items) {
       if (!item?.url || seen.has(item.url)) continue;
       seen.add(item.url);
-      const row = normalizeItem(item);
+      const row = normalizeItem(item, marketSlug, marketConfig);
       if (row) { rows.push(row); added++; }
     }
 
-    console.log(`[eventbrite] ${pageUrl.slice(36)}: ${added} new events`);
+    console.log(`[eventbrite] ${pageUrl}: ${added} new events`);
     await new Promise(r => setTimeout(r, 500));
   }
 

@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { CaretLeftIcon } from '@phosphor-icons/react/ssr';
 
 import type { VenueRow } from '@offmap/db';
-import { deriveSubcategories, type CategoryMeta, type OffmapEvent } from '@offmap/shared';
+import { deriveSubcategoriesForCategory, type CategoryMeta, type OffmapEvent } from '@offmap/shared';
 
 import { CardRail } from '@/components/ui/card-rail';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -30,8 +30,12 @@ export function CategoryDrilldown({ category, events, places, loading, kindFilte
   const [activeSub, setActiveSub] = useState<string | null>(null);
 
   const subcategories = useMemo(
-    () => deriveSubcategories([...events.map((e) => e.subCategories), ...places.map((p) => p.sub_categories)]),
-    [events, places]
+    () =>
+      deriveSubcategoriesForCategory(category.id, [
+        ...events.map((e) => e.subCategories),
+        ...places.map((p) => p.sub_categories),
+      ]),
+    [category.id, events, places]
   );
 
   const filteredEvents = useMemo(

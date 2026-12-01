@@ -1,6 +1,6 @@
-import { getUpcomingEvents, getVenues } from '@offmap/db';
-import { CATEGORIES, toOffmapEvent } from '@offmap/shared';
+import { DEFAULT_MARKET_SLUG } from '@offmap/shared';
 
+import { fetchSections } from '@/components/home/fetch-sections';
 import { HomeExperience } from '@/components/home/home-experience';
 import { PullChain } from '@/components/home/pull-chain';
 import { getServerSupabase } from '@/lib/supabase/server';
@@ -9,27 +9,13 @@ import styles from './page.module.css';
 
 export const revalidate = 300;
 
-const PREVIEW_LIMIT = 8;
-
 export default async function HomePage() {
   const supabase = await getServerSupabase();
-
-  const results = await Promise.all(
-    CATEGORIES.map(async (category) => {
-      const [eventRows, places] = await Promise.all([
-        getUpcomingEvents(supabase, { category: category.id, limit: PREVIEW_LIMIT }),
-        // onlyGeocoded: false — Home lists places, it doesn't need map
-        // coordinates the way Discover's pins do.
-        getVenues(supabase, { category: category.id, onlyGeocoded: false, limit: PREVIEW_LIMIT }),
-      ]);
-      return { category, events: eventRows.map(toOffmapEvent), places };
-    })
-  );
-
-  // Categories with neither an upcoming event nor a place right now are
-  // hidden from the homepage rather than rendering an empty rail — Discover
-  // still lists all 12 in its filter chips.
-  const sections = results.filter((section) => section.events.length > 0 || section.places.length > 0);
+  // Always the default market — this is a Server Component with no access
+  // to the client-only localStorage market preference (see market-context.tsx).
+  // HomeExperience re-fetches client-side via fetchSections() if the
+  // visitor picks a different one.
+  const sections = await fetchSections(supabase, DEFAULT_MARKET_SLUG);
 
   return (
     <main className="container">
@@ -37,7 +23,7 @@ export default async function HomePage() {
       <div className={styles.hero}>
         <h1 className={styles.heroTitle}>What&apos;s happening around the city</h1>
         <p className={styles.heroSubtitle}>
-          Real events and permanent spots across NYC, pulled live — music, food, museums, wellness and more.
+          Real events and permanent spots, pulled live — music, food, museums, wellness and more.
         </p>
       </div>
       <HomeExperience sections={sections} />

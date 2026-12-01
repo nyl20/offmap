@@ -3,6 +3,11 @@ import type { EventCategory, OffmapEvent } from '@/types/event';
 
 const homeEventLimit = 48;
 const preferredSources = ['Resident Advisor', 'Partiful'];
+// PostgREST's .or() can't mix a top-level column with an embedded table's
+// column in one filter, so "has its own image OR its venue has one" can't be
+// expressed as a single query-level filter — fetch a generous multiple of
+// homeEventLimit un-filtered by image, then drop/truncate client-side below.
+const homeEventFetchMultiplier = 4;
 
 type SupabaseEventRow = {
   id: number;
@@ -27,6 +32,7 @@ type SupabaseEventRow = {
   categories: string[] | null;
   sub_categories: string[] | null;
   is_featured: boolean | null;
+  venues: { image_url: string | null } | null;
 };
 
 export async function fetchHomeEvents() {
@@ -60,14 +66,14 @@ export async function fetchHomeEvents() {
         'categories',
         'sub_categories',
         'is_featured',
+        'venues!inner(image_url)',
       ].join(','),
     )
     .eq('review_status', 'approved')
     .eq('can_display', true)
-    .not('image_url', 'is', null)
     .in('source_name', preferredSources)
     .order('start_time', { ascending: true, nullsFirst: false })
-    .limit(homeEventLimit);
+    .limit(homeEventLimit * homeEventFetchMultiplier);
 
   if (error) {
     throw error;
@@ -75,7 +81,10 @@ export async function fetchHomeEvents() {
 
   const rows = (data ?? []) as unknown as SupabaseEventRow[];
 
-  return rows.map(mapSupabaseEvent);
+  return rows
+    .map(mapSupabaseEvent)
+    .filter((event) => event.imageUrl)
+    .slice(0, homeEventLimit);
 }
 
 // Used by the Saved tab — unlike fetchHomeEvents this doesn't restrict to
@@ -112,6 +121,7 @@ export async function fetchEventsByIds(ids: number[]) {
         'categories',
         'sub_categories',
         'is_featured',
+        'venues!inner(image_url)',
       ].join(','),
     )
     .in('id', ids);
@@ -162,6 +172,7 @@ export async function fetchEventById(id: string) {
         'categories',
         'sub_categories',
         'is_featured',
+        'venues!inner(image_url)',
       ].join(','),
     )
     .eq('id', numericId)
@@ -193,7 +204,8 @@ function mapSupabaseEvent(row: SupabaseEventRow): OffmapEvent {
     address: 'Location details pending',
     latitude: 0,
     longitude: 0,
-    imageUrl: row.image_url?.trim() || undefined,
+    imageUrl: row.image_url?.trim() || row.venues?.image_url?.trim() || undefined,
+    imageIsVenuePhoto: !row.image_url?.trim() && Boolean(row.venues?.image_url?.trim()),
     sourceUrl,
     sourceName: row.source_name?.trim() || undefined,
     price: row.is_free ? 'Free' : row.price_text?.trim() || 'Details soon',
@@ -226,9 +238,9 @@ function toEventCategory(value?: string | null): EventCategory {
   ) {
     return 'music';
   }
-  if (normalized?.includes('food') || normalized?.includes('drink')) {
-    return 'food';
-  }
+  // No 'food'/'drink' branch, deliberately — eating/drinking alone isn't a
+  // category here (see types/event.ts). Falls through to 'other' below
+  // unless the raw source category also hits some other real hook.
   if (normalized?.includes('craft') || normalized?.includes('art')) {
     return 'art';
   }

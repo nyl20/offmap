@@ -17,6 +17,7 @@
   left: 0;
   border-radius: var(--radius-pill);
   background: var(--icon-fill, var(--color-mint));
+  backdrop-filter: blur(8px);
   transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), width 0.28s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform, width;
 }
@@ -36,7 +37,7 @@
 }
 
 .itemActive {
-  color: var(--color-on-fill, #10261f);
+  color: var(--color-on-fill, #fffdf6);
 }
 
 /* Contrast exception: this icon sits on the solid mint indicator, so it must

@@ -38,6 +38,11 @@ function toEventRow(row, source) {
     venue_country:      row.venue_country ?? null,
     venue_lat:          row.venue_lat ?? null,
     venue_lng:          row.venue_lng ?? null,
+    // Carried from the source's own event_sources.market column — this is
+    // what lets upsertVenue (db/funnel.js) validate/write the right market
+    // for a venue discovered through a generic-URL source, instead of
+    // falling back to its own 'nyc' default.
+    market:             source.market ?? 'nyc',
     start_time:         row.start_time,
     end_time:           row.end_time ?? null,
     timezone:           row.timezone ?? null,

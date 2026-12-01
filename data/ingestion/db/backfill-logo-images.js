@@ -1,7 +1,22 @@
 const PAGE_SIZE = 1000;
 const LOGO_CDN_BASE = 'https://img.logo.dev';
 const USER_AGENT = 'offmap-bot/1.0 (NYC events discovery app; venue image backfill)';
-const CONCURRENCY = 8;
+
+// A live run at CONCURRENCY=8 with no delay hit HTTP 429 on ~80% of ~580
+// requests almost immediately, and — worse — a handful of well-spaced
+// single requests made minutes later still came back as CloudFront edge
+// errors rather than Logo.dev's own 404/200, suggesting that burst pushed
+// this key into something stricter than ordinary per-request throttling
+// (a short account/IP-level cooldown), not just ordinary rate limiting.
+// Serial with a real delay between requests, plus backing off and retrying
+// on an explicit 429 rather than giving up immediately, is far more
+// conservative than the Wikidata script's pacing needed to be against a
+// public good-citizen SPARQL endpoint — Logo.dev is a commercial CDN
+// designed for volume, but evidently not at this one key's current limit.
+const REQUEST_DELAY_MS = 500;
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_RETRIES_ON_429 = 2;
+const RETRY_BACKOFF_MS = 3000;
 
 // Logo.dev's own lookup, by design, isn't a company-website domain —
 // skipping it (and other link-in-bio / no-code-builder hosts whose bare
@@ -59,12 +74,30 @@ async function fetchCandidateVenues(db) {
 // requested result, not an accident, and that filter would reject
 // img.logo.dev's own URL on sight. Logo.dev's 200-vs-404 status is already
 // the correctness signal for this path.
+async function lookupLogoOnce(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { headers: { 'User-Agent': USER_AGENT }, redirect: 'follow', signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function lookupLogo(domain, publishableKey) {
   const url = `${LOGO_CDN_BASE}/${domain}?token=${publishableKey}&fallback=404`;
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, redirect: 'follow' });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Logo.dev request failed: HTTP ${res.status}`);
-  return url;
+
+  for (let attempt = 0; attempt <= MAX_RETRIES_ON_429; attempt++) {
+    const res = await lookupLogoOnce(url);
+    if (res.status === 404) return null;
+    if (res.ok) return url;
+    if (res.status === 429 && attempt < MAX_RETRIES_ON_429) {
+      await new Promise((r) => setTimeout(r, RETRY_BACKOFF_MS * (attempt + 1)));
+      continue;
+    }
+    throw new Error(`Logo.dev request failed: HTTP ${res.status}`);
+  }
+  return null;
 }
 
 /**
@@ -85,26 +118,21 @@ export async function findLogoImageMatches(db, { publishableKey = process.env.LO
   const matches = [];
   const skippedNonOwned = [];
 
-  let nextIndex = 0;
-  async function worker() {
-    while (nextIndex < candidates.length) {
-      const venue = candidates[nextIndex++];
-      const domain = extractDomain(venue.website_url);
-      if (!domain) continue;
-      if (isNonOwnedDomain(domain)) {
-        skippedNonOwned.push(venue);
-        continue;
-      }
-      try {
-        const imageUrl = await lookupLogo(domain, publishableKey);
-        if (imageUrl) matches.push({ venueId: venue.id, venueName: venue.name, domain, imageUrl });
-      } catch (err) {
-        console.warn(`[logo-backfill] venue ${venue.id} "${venue.name}" (${domain}) lookup failed: ${err.message}`);
-      }
+  for (const venue of candidates) {
+    const domain = extractDomain(venue.website_url);
+    if (!domain) continue;
+    if (isNonOwnedDomain(domain)) {
+      skippedNonOwned.push(venue);
+      continue;
     }
+    try {
+      const imageUrl = await lookupLogo(domain, publishableKey);
+      if (imageUrl) matches.push({ venueId: venue.id, venueName: venue.name, domain, imageUrl });
+    } catch (err) {
+      console.warn(`[logo-backfill] venue ${venue.id} "${venue.name}" (${domain}) lookup failed: ${err.message}`);
+    }
+    await new Promise((r) => setTimeout(r, REQUEST_DELAY_MS));
   }
-
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, worker));
 
   if (skippedNonOwned.length) {
     console.log(`[logo-backfill] skipped ${skippedNonOwned.length} venue(s) whose website_url is a social/link-in-bio/site-builder host, not an owned domain.`);

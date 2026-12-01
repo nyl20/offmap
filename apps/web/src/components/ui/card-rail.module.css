@@ -29,6 +29,12 @@
   overflow-x: auto;
   padding-bottom: 4px;
   scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rail::-webkit-scrollbar {
+  display: none;
 }
 
 .rail > * {

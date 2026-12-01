@@ -1,4 +1,4 @@
-// CLI entry point for `node pipelines/onboard-source.js <url>`.
+// CLI entry point for `node pipelines/onboard-source.js <url> [market]`.
 //
 // Runs the same detect -> extract -> validate pipeline as the recurring
 // genericurl scraper, but ONCE, against a brand-new candidate URL, and
@@ -11,17 +11,27 @@
 // are different operations with different consequences for getting it
 // wrong (a bad onboard just doesn't get saved; a bad recurring check could
 // otherwise silently insert junk into the daily pipeline).
+//
+// `market` is optional and defaults to 'nyc' — every call site predating
+// the Metro Detroit expansion keeps working unchanged.
 
 import 'dotenv/config';
 import { getDb } from '../db/supabase.js';
 import { getSourceByUrl, insertSource } from '../db/eventSources.js';
 import { processSource } from '../scrapers/genericurl/pipeline.js';
+import { DEFAULT_MARKET_SLUG, isMarketSlug } from '../config/markets.js';
 
 const url = process.argv[2];
+const marketArg = process.argv[3];
 if (!url) {
-  console.error('Usage: node pipelines/onboard-source.js <url>');
+  console.error('Usage: node pipelines/onboard-source.js <url> [market]');
   process.exit(1);
 }
+if (marketArg && !isMarketSlug(marketArg)) {
+  console.error(`Unknown market "${marketArg}" — expected one of: nyc, metro-detroit`);
+  process.exit(1);
+}
+const market = marketArg ?? DEFAULT_MARKET_SLUG;
 
 const db = getDb();
 
@@ -60,6 +70,6 @@ if (!meetsQualityBar) {
   process.exit(0);
 }
 
-const source = await insertSource(db, { url });
-console.log(`\nSaved as event_sources.id=${source.id}, status='candidate'.`);
+const source = await insertSource(db, { url, market });
+console.log(`\nSaved as event_sources.id=${source.id}, status='candidate', market='${market}'.`);
 console.log(`It will NOT be checked by the nightly scraper until promoted to 'active' — see supabase/reviews/event_sources_review.sql.`);

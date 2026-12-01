@@ -101,7 +101,9 @@ export async function fetchPost(canonicalUrl) {
     diversificationLabels: item.diversificationLabels ?? [],
     suggestedWords: item.suggestedWords ?? [],
     poi: item.poi ?? null,
-    thumbnailUrl: item.video?.cover ?? item.video?.originCover ?? null,
+    // originCover is the original-resolution cover; cover is a compressed
+    // thumbnail — prefer the higher-quality one when both are present.
+    thumbnailUrl: item.video?.originCover ?? item.video?.cover ?? null,
     authorUsername: item.author?.uniqueId ?? null,
     authorUid: item.author?.id ?? null,
     source: 'page',

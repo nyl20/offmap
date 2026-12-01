@@ -1,6 +1,9 @@
+// No 'food' category, deliberately — eating/drinking alone isn't a
+// browsable category here; see offmap/data/ingestion/scrapers/classify.js's
+// doc comment. A cafe/bar event still lands under 'art'/'music'/'market'/etc
+// if it matches on some other hook.
 export type EventCategory =
   | 'art'
-  | 'food'
   | 'music'
   | 'popup'
   | 'museum'
@@ -19,6 +22,7 @@ export type OffmapEvent = {
   latitude: number;
   longitude: number;
   imageUrl?: string;
+  imageIsVenuePhoto?: boolean;
   sourceUrl?: string;
   sourceName?: string;
   price?: string;

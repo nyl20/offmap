@@ -45,6 +45,9 @@ export default function ProfileScreen() {
           <Pressable style={styles.button} onPress={() => router.push('/sign-in')}>
             <ThemedText style={styles.buttonText}>Sign in</ThemedText>
           </Pressable>
+          <Pressable style={styles.secondaryButton} onPress={() => router.push('/feedback')}>
+            <ThemedText style={styles.secondaryButtonText}>Feature requests & bugs</ThemedText>
+          </Pressable>
         </SafeAreaView>
       </ThemedView>
     );
@@ -59,6 +62,12 @@ export default function ProfileScreen() {
         </ThemedText>
         <Pressable style={styles.button} onPress={handleSignOut}>
           <ThemedText style={styles.buttonText}>Sign out</ThemedText>
+        </Pressable>
+        <Pressable style={styles.secondaryButton} onPress={() => router.push('/their-map')}>
+          <ThemedText style={styles.secondaryButtonText}>Their Map</ThemedText>
+        </Pressable>
+        <Pressable style={styles.secondaryButton} onPress={() => router.push('/feedback')}>
+          <ThemedText style={styles.secondaryButtonText}>Feature requests & bugs</ThemedText>
         </Pressable>
       </SafeAreaView>
     </ThemedView>
@@ -86,5 +95,20 @@ const styles = StyleSheet.create({
     color: Palette.deepNavy,
     fontSize: 14,
     fontWeight: '800',
+  },
+  secondaryButton: {
+    alignItems: 'center',
+    backgroundColor: Palette.glassStrong,
+    borderColor: Palette.bone,
+    borderRadius: 10,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 46,
+    paddingHorizontal: 20,
+  },
+  secondaryButtonText: {
+    color: Palette.mintCream,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

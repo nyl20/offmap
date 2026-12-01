@@ -5,9 +5,10 @@ import { useRouter } from 'next/navigation';
 import { MapPinIcon, MapTrifoldIcon } from '@phosphor-icons/react/ssr';
 
 import type { EventRow, EventWithVenueRow, VenueRow } from '@offmap/db';
-import { getEventsByVenueIds, getNearbyEvents, getUpcomingEvents, getVenuesByIds } from '@offmap/db';
+import { getEventsByVenueIds, getNearbyEvents, getUpcomingEvents, getVenues, getVenuesByIds } from '@offmap/db';
 import {
-  deriveSubcategories,
+  DEFAULT_MARKET_SLUG,
+  deriveSubcategoriesForCategory,
   formatEventDateTime,
   formatVenueHours,
   getCurrentWeekdayLabel,
@@ -15,12 +16,14 @@ import {
 } from '@offmap/shared';
 
 import { getBrowserSupabase } from '@/lib/supabase/client';
-import { haversineMeters, isPointInPolygon } from '@/lib/geo';
+import { distanceToRouteMeters, haversineMeters, isPointInPolygon } from '@/lib/geo';
 import { CategoryIcon } from '@/lib/icons';
 import { usePageTransition } from '@/components/layout/page-transition-provider';
+import { useMarket } from '@/lib/market-context';
+import { matchesTokens, tokenize } from '@/lib/text-search';
 
 import { MapFiltersOverlay, type DiscoverKindFilter } from './map-filters-overlay';
-import { MapView, type EventPin } from './map-view';
+import { MapView, type EventPin, type SpatialFilter } from './map-view';
 import { NearbyPanel, type NearbyPanelItem } from './nearby-panel';
 import styles from './discover-experience.module.css';
 
@@ -34,19 +37,10 @@ function rowIcon(categoryId: string | undefined) {
   );
 }
 
-// A plain `text.includes(wholePhrase)` search misses reasonable queries like
-// "Met Museum" against "The Metropolitan Museum of Art" — every word is
-// present, just not as one contiguous substring. Splitting into tokens and
-// requiring each to appear somewhere in the combined searchable text (in any
-// order) fixes that without needing a real full-text search index here.
-function tokenize(term: string): string[] {
-  return term.trim().toLowerCase().split(/\s+/).filter(Boolean);
-}
-
-function matchesTokens(haystack: string, tokens: string[]): boolean {
-  if (tokens.length === 0) return true;
-  const lower = haystack.toLowerCase();
-  return tokens.every((tok) => lower.includes(tok));
+function isWithinSpatialFilter(point: { lat: number; lng: number }, filter: SpatialFilter): boolean {
+  return filter.kind === 'polygon'
+    ? isPointInPolygon(point, filter.ring)
+    : distanceToRouteMeters(point, filter.path) <= ROUTE_FILTER_BUFFER_METERS;
 }
 
 function buildPlaceItem(venue: VenueRow): NearbyPanelItem {
@@ -114,6 +108,10 @@ function useEventOnlyVenues(events: EventRow[]): Map<number, VenueRow> {
 const RADIUS_METERS = 1500;
 const MOVE_DEBOUNCE_MS = 400;
 const NEARBY_PLACES_LIMIT = 30;
+// Distance from a point to the selected route within which it still counts
+// as "along the route" — tunable; wide enough to catch places a short walk
+// from the route without pulling in an entire neighborhood.
+const ROUTE_FILTER_BUFFER_METERS = 750;
 // Generous rather than tight — big enough that a specific, actively-searched
 // event essentially never gets left out, while still bounding query cost
 // (unlike venues, events aren't fetched fully unbounded up front).
@@ -121,15 +119,25 @@ const SEARCH_EVENTS_FETCH_LIMIT = 500;
 
 type PanelMode = 'nearby' | 'cluster' | 'viewport';
 
-export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
+export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow[] }) {
   const router = useRouter();
   const { startExpand } = usePageTransition();
+  const { market } = useMarket();
+  // Seeded from the SSR'd default-market venues (discover/page.tsx), then
+  // re-fetched client-side whenever the switcher picks a different market —
+  // see the effect below. Pins only ever reflect the explicitly selected
+  // market, never the map's current pan position (panning away from the
+  // selected market shows an empty map there until the user switches).
+  const [venues, setVenues] = useState(initialVenues);
   const [searchTerm, setSearchTerm] = useState('');
   const [kindFilter, setKindFilter] = useState<DiscoverKindFilter>('all');
   const [activeCategory, setActiveCategory] = useState<OffmapCategory | null>(null);
   const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number } | null>(null);
-  const [drawnPolygon, setDrawnPolygon] = useState<{ lat: number; lng: number }[] | null>(null);
+  // Which spatial tool (draw or route) is narrowing the map's pins, if
+  // either — see map-view.tsx's SpatialFilter for why these are mutually
+  // exclusive by construction rather than two separate nullable fields.
+  const [spatialFilter, setSpatialFilter] = useState<SpatialFilter | null>(null);
   const [nearbyEvents, setNearbyEvents] = useState<EventRow[]>([]);
   const [loadingNearby, setLoadingNearby] = useState(true);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -141,6 +149,32 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
   const [focusEvents, setFocusEvents] = useState<EventWithVenueRow[]>([]);
   const [loadingFocusEvents, setLoadingFocusEvents] = useState(false);
   const viewportDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Re-fetches venues for the newly selected market. Skips the very first
+  // render (market === DEFAULT_MARKET_SLUG, matching the SSR'd initialVenues
+  // exactly) so a visitor who never switches markets never pays for a
+  // redundant client-side re-fetch of what the server already sent.
+  const isFirstMarketRenderRef = useRef(true);
+  useEffect(() => {
+    if (isFirstMarketRenderRef.current) {
+      isFirstMarketRenderRef.current = false;
+      if (market === DEFAULT_MARKET_SLUG) return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const supabase = getBrowserSupabase();
+        const nextVenues = await getVenues(supabase, { market, onlyGeocoded: true });
+        if (!cancelled) setVenues(nextVenues);
+      } catch (err) {
+        console.error('getVenues (market switch) failed', err);
+        if (!cancelled) setVenues([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [market]);
 
   const venuesById = useMemo(() => new Map(venues.map((v) => [v.id, v])), [venues]);
   const venueIds = useMemo(() => new Set(venues.map((v) => v.id)), [venues]);
@@ -175,7 +209,8 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
   // an extra full-events fetch just to populate it.
   const subcategoriesForCategory = useMemo(() => {
     if (!activeCategory) return [];
-    return deriveSubcategories(
+    return deriveSubcategoriesForCategory(
+      activeCategory,
       venues.filter((v) => v.categories.includes(activeCategory)).map((v) => v.sub_categories)
     );
   }, [venues, activeCategory]);
@@ -186,16 +221,16 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
       if (activeCategory && !venue.categories.includes(activeCategory)) return false;
       if (activeSubcategory && !venue.sub_categories.includes(activeSubcategory)) return false;
       if (!matchesTokens(`${venue.name} ${venue.neighborhood ?? ''}`, tokens)) return false;
-      if (drawnPolygon) {
+      if (spatialFilter) {
         // Null-coordinate venues never plot on the map either (see
         // map-view.tsx's toFeatureCollection) — treating them as "not in
         // area" keeps what's filterable consistent with what's plottable.
         if (venue.latitude == null || venue.longitude == null) return false;
-        if (!isPointInPolygon({ lat: venue.latitude, lng: venue.longitude }, drawnPolygon)) return false;
+        if (!isWithinSpatialFilter({ lat: venue.latitude, lng: venue.longitude }, spatialFilter)) return false;
       }
       return true;
     });
-  }, [venues, activeCategory, activeSubcategory, searchTerm, drawnPolygon]);
+  }, [venues, activeCategory, activeSubcategory, searchTerm, spatialFilter]);
 
   // "Events" mode narrows pins to venues currently hosting something nearby
   // — events don't have their own coordinates, a venue's location stands in
@@ -231,6 +266,7 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
           events = await getUpcomingEvents(supabase, {
             category: activeCategory ?? undefined,
             limit: SEARCH_EVENTS_FETCH_LIMIT,
+            market,
           });
         } else if (mapCenter) {
           events = await getNearbyEvents(supabase, {
@@ -252,7 +288,7 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [searchTerm, mapCenter, activeCategory]);
+  }, [searchTerm, mapCenter, activeCategory, market]);
 
   async function fetchFocusEvents(ids: number[]) {
     setLoadingFocusEvents(true);
@@ -321,13 +357,13 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
       // Events don't have their own coordinates — they inherit their
       // venue's location, same reasoning as baseFilteredVenues above. This
       // check is essential for nearbyEvents (fetched independently by
-      // radius/query, so it doesn't inherit the polygon restriction the
-      // places lists get for free from baseFilteredVenues) and harmlessly
-      // redundant for focusEvents (already polygon-consistent via
-      // focusVenueIds, which is itself derived from polygon-filtered pins).
-      if (drawnPolygon) {
+      // radius/query, so it doesn't inherit the spatial-filter restriction
+      // the places lists get for free from baseFilteredVenues) and
+      // harmlessly redundant for focusEvents (already filter-consistent via
+      // focusVenueIds, which is itself derived from already-filtered pins).
+      if (spatialFilter) {
         if (!venue || venue.latitude == null || venue.longitude == null) return false;
-        if (!isPointInPolygon({ lat: venue.latitude, lng: venue.longitude }, drawnPolygon)) return false;
+        if (!isWithinSpatialFilter({ lat: venue.latitude, lng: venue.longitude }, spatialFilter)) return false;
       }
       const venueName = venue?.name ?? '';
       return matchesTokens(`${event.title} ${venueName}`, tokens);
@@ -384,7 +420,7 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
     searchTerm,
     allVenuesById,
     kindFilter,
-    drawnPolygon,
+    spatialFilter,
   ]);
 
   const panelLabel =
@@ -437,13 +473,14 @@ export function DiscoverExperience({ venues }: { venues: VenueRow[] }) {
     <div className={styles.wrap}>
       <MapView
         venues={visibleVenues}
+        allVenues={venues}
         eventPins={eventPins}
         onMoveEnd={handleMoveEnd}
         onClusterClick={handleClusterClick}
         onViewportVenuesChange={handleViewportVenuesChange}
         onPointClick={handlePointClick}
         onEventPinClick={handleEventPinClick}
-        onPolygonChange={setDrawnPolygon}
+        onSpatialFilterChange={setSpatialFilter}
       />
       <MapFiltersOverlay
         searchTerm={searchTerm}

@@ -1,8 +1,9 @@
 import { getDb } from '../db/supabase.js';
+import { DEFAULT_MARKET_SLUG, isMarketSlug } from '../config/markets.js';
 import { upsertVenue, insertEvent, classifyRow, purgePastEvents, purgeOrphanedTemporaryVenues, recomputeCanDisplay, recomputeDuplicateGroups, recomputeCompletenessScores, recomputeVenueCompletenessScores, mergeDuplicateVenues, recomputeVenuePermanence, recomputeVenueCanDisplay, mergeCrossNameDuplicateVenues, queueLowConfidenceVenueDuplicates } from '../db/funnel.js';
 import { geocodePendingVenues, backfillNeighborhoods, backfillAddressDetails } from '../geocoding/mapbox.js';
 import { enrichVenuesFromWebsite } from '../db/enrich-venues.js';
-import { isExcludedAudience, isIrrelevantVenueName } from '../scrapers/utils.js';
+import { isExcludedAudience, isIrrelevantVenueName, validateImageUrl } from '../scrapers/utils.js';
 import * as reddit        from '../scrapers/reddit.js';
 import * as bbg           from '../scrapers/bbg.js';
 import * as moma          from '../scrapers/moma.js';
@@ -21,6 +22,11 @@ import * as nycopendata     from '../scrapers/nycopendata.js';
 import * as brooklynmuseum  from '../scrapers/brooklynmuseum.js';
 import * as met             from '../scrapers/met.js';
 import * as museums         from '../scrapers/museums.js';
+import * as icp             from '../scrapers/icp.js';
+import * as bureau          from '../scrapers/bureau.js';
+import * as easternmarket   from '../scrapers/easternmarket.js';
+import * as dia             from '../scrapers/dia.js';
+import * as umma            from '../scrapers/umma.js';
 import * as localSpots      from '../scrapers/local-spots.js';
 import * as genericurl        from '../scrapers/genericurl/index.js';
 
@@ -39,7 +45,8 @@ const SCRAPERS = [
   theskint, untappedcities, luma, partiful,
   eventbrite, dice, thrillist,
   donyc, nycparks, residentadvisor, nycopendata,
-  brooklynmuseum, met, museums,
+  brooklynmuseum, met, museums, icp, bureau,
+  easternmarket, dia, umma,
   localSpots,
   genericurl,
 ];
@@ -77,7 +84,8 @@ async function runStage(label, fn) {
   }
 }
 
-export async function runScrapers({ skipGeocode = false, only = null } = {}) {
+export async function runScrapers({ skipGeocode = false, only = null, market = null } = {}) {
+  if (market && !isMarketSlug(market)) throw new Error(`runScrapers: unknown market "${market}"`);
   const db        = getDb();
   const fetchedAt = new Date().toISOString();
   const totals    = { inserted: 0, skipped: 0, errors: 0 };
@@ -89,143 +97,179 @@ export async function runScrapers({ skipGeocode = false, only = null } = {}) {
       continue;
     }
 
-    console.log(`\n[${scraper.name}] fetching…`);
-    const runId = await logScrapeRunStart(db, scraper.name);
+    // Scrapers that don't export `markets` (every NYC-only module) implicitly
+    // run once for the default market — identical to pre-Detroit behavior.
+    // Only modules confirmed to have a genuine Detroit-side source (luma,
+    // eventbrite, residentadvisor, museums, local-spots) export this.
+    const marketSlugs = (scraper.markets ?? [DEFAULT_MARKET_SLUG])
+      .filter(m => !market || m === market);
 
-    // Venue-only scrapers (e.g. museums.js) supply permanent venue listings,
-    // not time-bound events — upsertVenue only, never insertEvent.
-    if (scraper.venueOnly) {
-      let venues;
+    for (const marketSlug of marketSlugs) {
+      // Keeps every existing NYC scrape_runs.source_name value unchanged (no
+      // schema migration, no dashboard breakage) — only Detroit runs get a
+      // distinguishing suffix.
+      const label = marketSlug === DEFAULT_MARKET_SLUG ? scraper.name : `${scraper.name}:${marketSlug}`;
+
+      console.log(`\n[${label}] fetching…`);
+      const runId = await logScrapeRunStart(db, label);
+
+      // Venue-only scrapers (e.g. museums.js) supply permanent venue listings,
+      // not time-bound events — upsertVenue only, never insertEvent.
+      if (scraper.venueOnly) {
+        let venues;
+        try {
+          venues = await scraper.fetchVenues(marketSlug);
+        } catch (err) {
+          console.error(`[${label}] failed: ${err.message}`);
+          totals.errors++;
+          await logScrapeRunFinish(db, runId, { inserted: 0, skipped: 0, errorCount: 1, errorMessage: err.message });
+          continue;
+        }
+
+        console.log(`[${label}] ${venues.length} venues found`);
+        const summary = { inserted: 0, skipped: 0, errors: 0 };
+
+        for (const row of venues) {
+          row.market = marketSlug;
+          if (!row?.venue_name || !row.venue_address) {
+            summary.skipped++;
+            continue;
+          }
+          // Street segments, parking lots, veterans posts, playgrounds, and
+          // virtual placeholders are never real destinations — drop before
+          // they ever become a venue row.
+          if (isIrrelevantVenueName(row.venue_name)) {
+            summary.skipped++;
+            continue;
+          }
+          try {
+            const venueId = await upsertVenue(db, row);
+            // OSM already supplies a neighborhood for some venues — write it
+            // directly (plain column update, same as backfillNeighborhoods)
+            // rather than spending a Mapbox reverse-geocode call on it.
+            if (row.neighborhood) {
+              const { error: nbError } = await db.from('venues')
+                .update({ neighborhood: row.neighborhood })
+                .eq('id', venueId)
+                .is('neighborhood', null);
+              if (nbError) throw new Error(nbError.message);
+            }
+
+            // Mark all venueOnly scraper results as permanent establishments and
+            // write any enrichment fields the scraper supplied (website, description,
+            // image, phone). Always overwrites so re-runs refresh stale data.
+            const extra = { is_permanent: true };
+            if (row.website_url) extra.website_url = row.website_url;
+            if (row.description) extra.description = row.description;
+            // Rejects logo/icon/nav images and anything too small to be real
+            // photography — see utils.js validateImageUrl. A naive "first
+            // <img> on the page" scraper can otherwise hand us a site's nav
+            // logo or an ADA accessibility icon as a venue's "photo".
+            const validatedImageUrl = await validateImageUrl(row.image_url);
+            if (validatedImageUrl) extra.image_url = validatedImageUrl;
+            if (row.phone)       extra.phone        = row.phone;
+            const { error: extraErr } = await db.from('venues').update(extra).eq('id', venueId);
+            if (extraErr) throw new Error(extraErr.message);
+
+            summary.inserted++;
+          } catch (rowErr) {
+            summary.skipped++;
+            summary.errors++;
+            console.debug(`  [${label}] row skipped: ${rowErr.message}`);
+          }
+        }
+
+        console.log(`[${label}] ✓ venues upserted=${summary.inserted} skipped=${summary.skipped}`);
+        totals.inserted += summary.inserted;
+        totals.skipped  += summary.skipped;
+        totals.errors   += summary.errors;
+        await logScrapeRunFinish(db, runId, {
+          inserted: summary.inserted, skipped: summary.skipped, errorCount: summary.errors,
+        });
+        continue;
+      }
+
+      let rows;
       try {
-        venues = await scraper.fetchVenues();
+        rows = await scraper.fetchEvents(marketSlug);
       } catch (err) {
-        console.error(`[${scraper.name}] failed: ${err.message}`);
+        console.error(`[${label}] failed: ${err.message}`);
         totals.errors++;
         await logScrapeRunFinish(db, runId, { inserted: 0, skipped: 0, errorCount: 1, errorMessage: err.message });
         continue;
       }
 
-      console.log(`[${scraper.name}] ${venues.length} venues found`);
-      const summary = { inserted: 0, skipped: 0, errors: 0 };
+      console.log(`[${label}] ${rows.length} events found`);
+      if (!rows.length) {
+        await logScrapeRunFinish(db, runId, { inserted: 0, skipped: 0, errorCount: 0 });
+        continue;
+      }
 
-      for (const row of venues) {
-        if (!row?.venue_name || !row.venue_address) {
+      const summary = { inserted: 0, skipped: 0, errors: 0 };
+      let audienceExcluded = 0;
+
+      for (const row of rows) {
+        row.market = marketSlug;
+        // Validate required fields before inserting
+        if (!row?.title || !row.venue_name || !row.venue_address || !row.source_url || !row.start_time) {
           summary.skipped++;
           continue;
         }
+        // Kids/senior/family-only events are dropped entirely, never inserted.
+        if (isExcludedAudience(row.title, row.description)) {
+          summary.skipped++;
+          audienceExcluded++;
+          continue;
+        }
         // Street segments, parking lots, veterans posts, playgrounds, and
-        // virtual placeholders are never real destinations — drop before
-        // they ever become a venue row.
+        // virtual placeholders are never real destinations — drop the event
+        // entirely rather than let it create a junk venue row.
         if (isIrrelevantVenueName(row.venue_name)) {
           summary.skipped++;
           continue;
         }
+        // Already-over events are dropped entirely, never inserted. Checked
+        // against end_time when the scraper supplied one — a multi-day event
+        // (a gallery exhibition, e.g. scrapers/bureau.js) has normally
+        // already started by the time it's first scraped, so start_time
+        // alone would wrongly treat an event still running as already past;
+        // falls back to start_time for the common case of a one-time event
+        // with no end_time, where start and "over" are the same moment. Kept
+        // in sync with purge_past_events() in
+        // supabase/migrations/20261014000000_fix_purge_past_events_end_time.sql,
+        // which re-checks the same condition hourly after insert.
+        if (new Date(row.end_time ?? row.start_time) < new Date()) {
+          summary.skipped++;
+          continue;
+        }
         try {
-          const venueId = await upsertVenue(db, row);
-          // OSM already supplies a neighborhood for some venues — write it
-          // directly (plain column update, same as backfillNeighborhoods)
-          // rather than spending a Mapbox reverse-geocode call on it.
-          if (row.neighborhood) {
-            const { error: nbError } = await db.from('venues')
-              .update({ neighborhood: row.neighborhood })
-              .eq('id', venueId)
-              .is('neighborhood', null);
-            if (nbError) throw new Error(nbError.message);
-          }
-
-          // Mark all venueOnly scraper results as permanent establishments and
-          // write any enrichment fields the scraper supplied (website, description,
-          // image, phone). Always overwrites so re-runs refresh stale data.
-          const extra = { is_permanent: true };
-          if (row.website_url) extra.website_url = row.website_url;
-          if (row.description) extra.description = row.description;
-          if (row.image_url)   extra.image_url   = row.image_url;
-          if (row.phone)       extra.phone        = row.phone;
-          const { error: extraErr } = await db.from('venues').update(extra).eq('id', venueId);
-          if (extraErr) throw new Error(extraErr.message);
-
-          summary.inserted++;
+          // Rejects logo/icon/nav images and anything too small to be real
+          // photography before they ever reach the DB — upsert_venue's
+          // COALESCE and insert_event's ON CONFLICT DO NOTHING mean a bad
+          // image_url written here is never fixed by a later re-scrape.
+          row.venue_image_url = await validateImageUrl(row.venue_image_url);
+          row.image_url = await validateImageUrl(row.image_url);
+          const classification = classifyRow(row);
+          const venueId = await upsertVenue(db, row, classification);
+          const inserted = await insertEvent(db, venueId, row, fetchedAt, classification);
+          if (inserted) summary.inserted++;
+          else          summary.skipped++; // duplicate source_url
         } catch (rowErr) {
           summary.skipped++;
           summary.errors++;
-          console.debug(`  [${scraper.name}] row skipped: ${rowErr.message}`);
+          console.debug(`  [${label}] row skipped: ${rowErr.message}`);
         }
       }
 
-      console.log(`[${scraper.name}] ✓ venues upserted=${summary.inserted} skipped=${summary.skipped}`);
+      console.log(`[${label}] ✓ inserted=${summary.inserted} skipped=${summary.skipped}`
+        + (audienceExcluded ? ` (of which ${audienceExcluded} excluded — kids/senior/family-only)` : ''));
       totals.inserted += summary.inserted;
       totals.skipped  += summary.skipped;
       totals.errors   += summary.errors;
       await logScrapeRunFinish(db, runId, {
         inserted: summary.inserted, skipped: summary.skipped, errorCount: summary.errors,
       });
-      continue;
     }
-
-    let rows;
-    try {
-      rows = await scraper.fetchEvents();
-    } catch (err) {
-      console.error(`[${scraper.name}] failed: ${err.message}`);
-      totals.errors++;
-      await logScrapeRunFinish(db, runId, { inserted: 0, skipped: 0, errorCount: 1, errorMessage: err.message });
-      continue;
-    }
-
-    console.log(`[${scraper.name}] ${rows.length} events found`);
-    if (!rows.length) {
-      await logScrapeRunFinish(db, runId, { inserted: 0, skipped: 0, errorCount: 0 });
-      continue;
-    }
-
-    const summary = { inserted: 0, skipped: 0, errors: 0 };
-    let audienceExcluded = 0;
-
-    for (const row of rows) {
-      // Validate required fields before inserting
-      if (!row?.title || !row.venue_name || !row.venue_address || !row.source_url || !row.start_time) {
-        summary.skipped++;
-        continue;
-      }
-      // Kids/senior/family-only events are dropped entirely, never inserted.
-      if (isExcludedAudience(row.title, row.description)) {
-        summary.skipped++;
-        audienceExcluded++;
-        continue;
-      }
-      // Street segments, parking lots, veterans posts, playgrounds, and
-      // virtual placeholders are never real destinations — drop the event
-      // entirely rather than let it create a junk venue row.
-      if (isIrrelevantVenueName(row.venue_name)) {
-        summary.skipped++;
-        continue;
-      }
-      // Already-past events are dropped entirely, never inserted.
-      if (new Date(row.start_time) < new Date()) {
-        summary.skipped++;
-        continue;
-      }
-      try {
-        const classification = classifyRow(row);
-        const venueId = await upsertVenue(db, row, classification);
-        const inserted = await insertEvent(db, venueId, row, fetchedAt, classification);
-        if (inserted) summary.inserted++;
-        else          summary.skipped++; // duplicate source_url
-      } catch (rowErr) {
-        summary.skipped++;
-        summary.errors++;
-        console.debug(`  [${scraper.name}] row skipped: ${rowErr.message}`);
-      }
-    }
-
-    console.log(`[${scraper.name}] ✓ inserted=${summary.inserted} skipped=${summary.skipped}`
-      + (audienceExcluded ? ` (of which ${audienceExcluded} excluded — kids/senior/family-only)` : ''));
-    totals.inserted += summary.inserted;
-    totals.skipped  += summary.skipped;
-    totals.errors   += summary.errors;
-    await logScrapeRunFinish(db, runId, {
-      inserted: summary.inserted, skipped: summary.skipped, errorCount: summary.errors,
-    });
   }
 
   // Belt-and-suspenders: the `purge-past-events` pg_cron job (see
@@ -261,9 +305,15 @@ export async function runScrapers({ skipGeocode = false, only = null } = {}) {
 
   // Outside the skipGeocode guard — this is pure website scraping, no
   // Mapbox call — so --skip-geocode runs (e.g. scrape:instagram) still get it.
+  // Wrapped in runStage like every stage below, not left unguarded like
+  // before: this one runs ahead of all of them, so letting it abort the run
+  // meant a single failure here (e.g. one venue's DB update erroring mid-
+  // pool) silently skipped duplicate-venue merging, completeness scoring,
+  // and the can_display gate every time it happened — see
+  // enrichVenuesFromWebsite's own doc comment in db/enrich-venues.js.
   console.log('\n[enrich] enriching venues from their websites…');
-  const webResult = await enrichVenuesFromWebsite(db);
-  console.log(`[enrich] ${webResult.enriched} enriched, ${webResult.skipped} skipped`);
+  const webResult = await runStage('enrichVenuesFromWebsite', () => enrichVenuesFromWebsite(db));
+  if (webResult) console.log(`[enrich] ${webResult.enriched} enriched, ${webResult.skipped} skipped`);
 
   // Every stage below is wrapped with runStage: none of these are allowed
   // to abort the ones after it. Previously this whole tail ran unguarded,

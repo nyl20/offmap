@@ -9,9 +9,11 @@ function getGroqClient() {
   return groq;
 }
 
+// No 'Food & Drink' — see scrapers/classify.js's doc comment; must stay in
+// sync with that file's CATEGORIES and the DB's categories_vocab constraint.
 const VALID_CATEGORIES = [
   'Music', 'Nightlife', 'Visual Arts & Museums', 'Arts & Crafts',
-  'Arts & Performance', 'Outdoors & Nature', 'Food & Drink',
+  'Arts & Performance', 'Outdoors & Nature',
   'Community & Culture', 'Talks & Education', 'Wellness', 'Fashion', 'Shopping',
 ];
 

@@ -623,8 +623,12 @@
 <body>
 
   <header>
-    <h1>NYC Events</h1>
+    <h1>Events Review</h1>
     <div class="filters">
+      <select id="filter-market">
+        <option value="nyc">New York City</option>
+        <option value="metro-detroit">Metro Detroit</option>
+      </select>
       <select id="filter-category">
         <option value="">All categories</option>
       </select>
@@ -1095,15 +1099,30 @@
     document.getElementById('toggle-time').addEventListener('click', () =>
       toggleSection('content-time', 'toggle-time'));
 
+    /* ── Markets ───────────────────────────────────────────────────────── */
+    /* Mirrors packages/shared/src/markets.ts / data/ingestion/config/markets.js
+       — kept in sync by hand. This static HTML file has no bundler/module
+       loader, so it's a third hand-synced copy of just the two fields this
+       page actually needs (the bbox itself lives server-side in
+       config/markets.js and is applied by /api/events, /api/categories). */
+    const MARKETS = {
+      'nyc':            { mapCenter: [-73.99, 40.72],  mapZoom: 12.5 },
+      'metro-detroit':  { mapCenter: [-83.15, 42.37],  mapZoom: 10.5 },
+    };
+
     /* ── Mapbox ────────────────────────────────────────────────────────── */
     mapboxgl.accessToken = MAPBOX_TOKEN;
 
+    const initialMarket = MARKETS[document.getElementById('filter-market').value];
+
+    // No maxBounds — deliberately a normal, freely pannable/zoomable map so
+    // a reviewer can scroll between markets rather than being locked to
+    // whichever one they started on.
     const map = new mapboxgl.Map({
       container: 'map',
       style:     'mapbox://styles/mapbox/dark-v11',
-      center:    [-73.975, 40.718],
-      zoom:      11,
-      maxBounds: [[-74.40, 40.35], [-73.50, 41.10]],
+      center:    initialMarket.mapCenter,
+      zoom:      initialMarket.mapZoom,
     });
     window.map = map; // exposed for debugging/console access
 
@@ -1129,10 +1148,12 @@
     /* ── State & data ──────────────────────────────────────────────────── */
     function buildQuery() {
       const params = new URLSearchParams({ status: 'candidate' });
+      const market = document.getElementById('filter-market').value;
       const cat  = document.getElementById('filter-category').value;
       const from = document.getElementById('filter-from').value;
       const to   = document.getElementById('filter-to').value;
       const free = document.getElementById('filter-free').checked;
+      params.set('market', market);
       if (cat)  params.set('category', cat);
       if (from) params.set('from', from + 'T00:00:00');
       if (to)   params.set('to',   to   + 'T23:59:59');
@@ -1222,8 +1243,12 @@
     /* ── Filters ───────────────────────────────────────────────────────── */
     async function loadCategories() {
       try {
-        const cats = await (await fetch('/api/categories')).json();
-        const sel  = document.getElementById('filter-category');
+        const market = document.getElementById('filter-market').value;
+        const sel = document.getElementById('filter-category');
+        // Reset to "All categories" before repopulating — a category valid
+        // in the previous market may not exist in the new one.
+        sel.innerHTML = '<option value="">All categories</option>';
+        const cats = await (await fetch('/api/categories?market=' + market)).json();
         cats.forEach(c => {
           const opt = document.createElement('option');
           opt.value = opt.textContent = c;
@@ -1234,6 +1259,16 @@
 
     ['filter-category', 'filter-from', 'filter-to', 'filter-free'].forEach(id =>
       document.getElementById(id).addEventListener('change', refreshMap));
+
+    /* Switching markets re-centers the map, reloads that market's category
+       list, and refreshes the event feed — but never restricts panning
+       away from it (see the Mapbox init above: no maxBounds). */
+    document.getElementById('filter-market').addEventListener('change', async e => {
+      const market = MARKETS[e.target.value];
+      map.jumpTo({ center: market.mapCenter, zoom: market.mapZoom });
+      await loadCategories();
+      refreshMap();
+    });
 
     /* ── Boot ──────────────────────────────────────────────────────────── */
     map.on('load', async () => {

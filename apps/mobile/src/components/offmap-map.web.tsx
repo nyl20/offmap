@@ -13,7 +13,6 @@ import type { EventCategory, OffmapEvent } from '@/types/event';
 const initialEvent = mockEvents[0];
 const categoryColorByName: Record<EventCategory, string> = {
   art: Palette.coolSteel,
-  food: Palette.coral,
   market: Palette.powderBlue,
   museum: Palette.coolSteel,
   music: Palette.posterOrange,
@@ -24,7 +23,6 @@ const quickFilters: { label: string; category?: EventCategory; freeOnly?: boolea
   { label: 'Today' },
   { label: 'Free', freeOnly: true },
   { label: 'Art', category: 'art' },
-  { label: 'Food', category: 'food' },
 ];
 
 export function OffmapMap() {

@@ -81,7 +81,8 @@
   border-radius: var(--radius-pill);
   border: none;
   background: var(--color-mint);
-  color: #0d1420;
+  backdrop-filter: blur(8px);
+  color: #fffdf6;
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;

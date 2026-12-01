@@ -1,4 +1,4 @@
-import { Link, Tabs } from 'expo-router';
+import { Link, Tabs, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { Pressable, useColorScheme } from 'react-native';
 
@@ -7,6 +7,7 @@ import { Colors } from '@/constants/theme';
 export default function AppTabs() {
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'unspecified' ? 'light' : scheme];
+  const router = useRouter();
 
   return (
     <Tabs
@@ -18,6 +19,27 @@ export default function AppTabs() {
           borderTopColor: colors.backgroundElement,
         },
       }}>
+      <Tabs.Screen
+        name="add"
+        listeners={{
+          tabPress: (e) => {
+            e.preventDefault();
+            router.push('/suggest');
+          },
+        }}
+        options={{
+          title: 'Add',
+          tabBarShowLabel: false,
+          tabBarIcon: ({ color, size }) => (
+            <SymbolView
+              tintColor={color}
+              name={{ ios: 'plus', android: 'add', web: 'add' }}
+              size={size}
+            />
+          ),
+        }}
+      />
+
       <Tabs.Screen
         name="index"
         options={{

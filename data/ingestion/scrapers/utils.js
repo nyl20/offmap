@@ -458,3 +458,62 @@ export function extractPageImageCandidate(html) {
     ?? null
   );
 }
+
+// A live dry run of db/backfill-wikidata-images.js turned up real false
+// positives from coordinate proximity alone: in dense areas (NYC gallery
+// districts especially), a small radius around a venue routinely also
+// contains an unrelated place that happens to satisfy the same category
+// filter — e.g. "17 Frost Gallery" matched to "Private Sonsire Triangle",
+// "National Museum of Mathematics" matched to "Madison Square Park".
+// Proximity alone is necessary but not sufficient; requiring the venue's
+// own name to share a real word with the candidate match's name (same
+// principle as enrichVenue.js's own relevance check, a few lines up) catches
+// essentially all of these in practice while still passing genuine hits.
+// Generic category/geography words are stopworded out specifically because
+// they're exactly the words a *wrong* match in the same category or
+// neighborhood would also share. Shared by every proximity/name-based
+// backfill script (currently db/backfill-wikidata-images.js and
+// db/backfill-google-places-website.js) rather than duplicated per script.
+const NAME_MATCH_STOPWORDS = new Set([
+  'the', 'and', 'for', 'new', 'york',
+  'museum', 'museums', 'gallery', 'galleries', 'park', 'parks', 'garden', 'gardens',
+  'library', 'libraries', 'center', 'centre', 'house', 'art', 'arts', 'collection',
+  'contemporary', 'fine', 'historical', 'society', 'institute', 'performing',
+  'street', 'square', 'avenue', 'plaza', 'circle', 'road', 'boulevard', 'drive', 'place',
+]);
+const NAME_MATCH_MIN_WORD_LENGTH = 3;
+
+function nameMatchSignificantWords(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= NAME_MATCH_MIN_WORD_LENGTH && !NAME_MATCH_STOPWORDS.has(w));
+}
+
+/**
+ * True when two names share at least one distinctive (non-generic, non-
+ * geography) word — the gate every proximity/name-based match in this
+ * codebase runs before trusting a third-party result. Fails closed when
+ * `ourName` has no distinctive word to check at all: unlike enrichVenue.js's
+ * own relevance check (which trusts a venue's *own* website by default),
+ * there's no prior trust to fall back on here — the only signal tying this
+ * venue to the candidate match in the first place (coordinates, a fuzzy
+ * text-search result) is comparatively weak, so an unverifiable name should
+ * not be waved through.
+ *
+ * Known residual risk, confirmed live, not fully closed by the stopword
+ * list: a name whose only non-generic word is its own town/neighborhood
+ * (e.g. "Plymouth Historical Museum") can still match an unrelated place in
+ * the same town sharing just that word (e.g. "Plymouth Community Veterans
+ * Park") — there's no bounded, reusable list of every town name across this
+ * app's markets to stopword against the way street/square/etc above could
+ * be. Rare in practice but real — every caller of this function should
+ * treat its own matches as dry-run-reviewable, not silently auto-applied.
+ */
+export function looksLikeSameVenue(ourName, candidateName) {
+  const wanted = nameMatchSignificantWords(ourName);
+  if (!wanted.length) return false;
+  const found = new Set(nameMatchSignificantWords(candidateName));
+  return wanted.some((w) => found.has(w));
+}

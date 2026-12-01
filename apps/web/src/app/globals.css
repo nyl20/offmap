@@ -5,29 +5,43 @@
    below is a website-only addition, toggled via [data-theme="light"] on
    <html> (see the pull chain in home-experience). */
 :root {
-  --color-bg: #1a2036;
-  --color-bg-alt: #1b2138;
-  --color-bg-elevated: #232a47;
-  --color-bg-elevated-2: #2c3456;
-  --color-bg-sheet: #1e2440;
+  --color-bg: #25150a;
+  --color-bg-alt: #27160b;
+  --color-bg-elevated: #392110;
+  --color-bg-elevated-2: #4b2c16;
+  --color-bg-sheet: #301b0d;
+  /* Same brightness tier as --color-bg-elevated-2, with the blue channel
+     pushed up — a purplish-brown "plum" surface for the boxed info cards
+     on detail pages (fact cards, panels), so they read as distinctly
+     elevated rather than just a slightly lighter shade of the page's brown. */
+  --color-bg-card: #4b2c33;
   --color-border: rgba(255, 255, 255, 0.08);
   --color-text: #f4f6fc;
   --color-text-secondary: #8891b3;
   --color-text-tertiary: #626c93;
-  --color-header-bg: rgba(26, 32, 54, 0.86);
+  --color-header-bg: rgba(37, 21, 10, 0.86);
   /* Floating controls over the Discover map (search bar, filter pills) —
      translucent + blurred like the header, tuned slightly more opaque so
      text stays legible over varied map tile colors. */
-  --color-map-panel-bg: rgba(26, 32, 54, 0.88);
+  --color-map-panel-bg: rgba(37, 21, 10, 0.88);
 
-  --color-mint: #8de9d5;
-  --color-mint-soft: rgba(141, 233, 213, 0.16);
+  /* Glassy accent: semi-transparent so it picks up a frosted look wherever
+     it's used as a solid fill (buttons, active pills/toggles) — those
+     consumers pair it with backdrop-filter: blur. */
+  --color-mint: rgba(147, 90, 191, 0.6);
+  --color-mint-soft: rgba(147, 90, 191, 0.16);
   --color-gold: #f0a93e;
   --color-gold-soft: rgba(240, 169, 62, 0.18);
   --color-lavender: #9aa8e8;
   --color-lavender-soft: rgba(154, 168, 232, 0.18);
   --color-coral: #e2694f;
   --color-coral-soft: rgba(226, 105, 79, 0.18);
+
+  /* Caption accent for boxed card/panel labels (DATE & TIME, VENUE &
+     LOCATION, …) — kept distinct from --color-lavender (a category-accent
+     token with no light-mode override of its own) so this gets a proper
+     theme-aware swap instead of silently reusing a dark-only value. */
+  --color-label-accent: #9aa8e8;
 
   --font-sans: -apple-system, 'SF Pro Display', 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
 
@@ -63,6 +77,11 @@
   --color-bg-elevated: #fbf6e3;
   --color-bg-elevated-2: #f2e8c9;
   --color-bg-sheet: #fffdf6;
+  /* Green, not purple — same reasoning as the mint override just above:
+     this theme's brand hue is green, so the card surface and its label
+     text get two shades of that instead of reusing dark mode's purple. */
+  --color-bg-card: #c6cca7;
+  --color-label-accent: var(--color-mint);
   --color-border: rgba(35, 42, 26, 0.12);
   --color-text: #292f1c;
   --color-text-secondary: #5d6350;
@@ -142,4 +161,12 @@ img {
   .container {
     padding: 0 16px;
   }
+}
+
+/* Hides the first-open intro splash before paint on a same-session refresh
+   (see SPLASH_INIT_SCRIPT in layout.tsx) — a plain, unhashed selector since
+   CSS Modules class names are hashed per build, same reasoning as
+   [data-theme] above. */
+html[data-splash-seen] #intro-splash-root {
+  display: none;
 }

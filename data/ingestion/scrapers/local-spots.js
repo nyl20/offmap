@@ -1,17 +1,19 @@
 import fetch from 'node-fetch';
 import { splitUSAddress } from './utils.js';
 import { enrichVenue } from './local-spots/enrichVenue.js';
+import { getMarket, inBbox } from '../config/markets.js';
 
 // General-purpose permanent-venue scraper using OpenStreetMap's free Overpass
 // API. Covers museums, galleries, thrift/vintage/book/record shops, arts
-// centres, and craft studios within the NYC bounding box.
+// centres, and craft studios within the given market's bounding box.
 // Replaces the old osm_museums scraper and refreshes those records on each run.
 export const name      = 'local-spots';
 export const envKey    = null;
 export const venueOnly = true;
+export const markets   = ['nyc', 'metro-detroit']; // OSM/Overpass is a global dataset, not city-scoped
 
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
-const NYC = { minLat: 40.477, minLng: -74.259, maxLat: 40.917, maxLng: -73.700 };
+const FALLBACK_ADDRESS = { nyc: 'New York, NY', 'metro-detroit': 'Detroit, MI' };
 
 // Craft/shop are the two generic, overloaded category hints below — unlike
 // museum/gallery/community, a bare "Craft" or "Shop" hint on its own can't
@@ -25,10 +27,18 @@ const NYC = { minLat: 40.477, minLng: -74.259, maxLat: 40.917, maxLng: -73.700 }
 // exactly these two categories, so a row can only display as "Arts &
 // Crafts"/"Shopping" if it was actually matched by name against a real
 // allowlisted OSM tag, not just by having *some* content.
-const CRAFT_SUBCATEGORY = {
-  pottery: 'Pottery', jeweller: 'Jewelry Making', sculptor: 'Sculpture',
-  printmaker: 'Printmaking', weaver: 'Weaving',
-};
+//
+// OSM's craft=* key describes a business's TRADE (what they professionally
+// make, sell, or repair) — it says nothing about whether a visitor can
+// actually walk in and craft something there. pottery/weaver studios
+// commonly double as both (paint-your-own-pottery, walk-in classes), but
+// jeweller/sculptor/printmaker overwhelmingly turned out to be ordinary
+// retail/service businesses (jewelry stores, monument/gravestone makers,
+// copy shops) — see the "Ira's Golden Nugget is a jewelry store, not a
+// place people craft at" report that caught this. Those three route to
+// 'Shop' (→ Shopping) instead of 'Craft' (→ Arts & Crafts).
+const CRAFT_STUDIO_SUBCATEGORY = { pottery: 'Pottery', weaver: 'Weaving' };
+const CRAFT_RETAIL_SUBCATEGORY = { jeweller: 'Jewelry', sculptor: 'Sculpture', printmaker: 'Printing' };
 const SHOP_SUBCATEGORY = {
   second_hand: 'Second-Hand', charity: 'Charity Shop', vintage: 'Vintage',
   antiques: 'Antiques', books: 'Books', music: 'Music',
@@ -41,17 +51,14 @@ function getCategory(tags) {
   if (tags.tourism === 'museum')           return { category: 'Museum', subCategory: null };     // → Visual Arts & Museums
   if (tags.tourism === 'gallery')          return { category: 'Gallery', subCategory: null };     // → Visual Arts & Museums
   if (tags.amenity === 'arts_centre')      return { category: 'Art', subCategory: null };         // → Visual Arts & Museums
-  if (tags.craft)                          return { category: 'Craft', subCategory: CRAFT_SUBCATEGORY[tags.craft] ?? null }; // → Arts & Crafts
+  if (tags.craft && CRAFT_STUDIO_SUBCATEGORY[tags.craft]) return { category: 'Craft', subCategory: CRAFT_STUDIO_SUBCATEGORY[tags.craft] }; // → Arts & Crafts
+  if (tags.craft && CRAFT_RETAIL_SUBCATEGORY[tags.craft]) return { category: 'Shop', subCategory: CRAFT_RETAIL_SUBCATEGORY[tags.craft] };  // → Shopping
   if (tags.shop)                           return { category: 'Shop', subCategory: SHOP_SUBCATEGORY[tags.shop] ?? null };    // → Shopping
   return null;
 }
 
-function inNYC(lat, lng) {
-  return lat >= NYC.minLat && lat <= NYC.maxLat && lng >= NYC.minLng && lng <= NYC.maxLng;
-}
-
-function buildQuery() {
-  const bbox = `${NYC.minLat},${NYC.minLng},${NYC.maxLat},${NYC.maxLng}`;
+function buildQuery(bboxConfig) {
+  const bbox = `${bboxConfig.minLat},${bboxConfig.minLng},${bboxConfig.maxLat},${bboxConfig.maxLng}`;
   const tags = [
     '"tourism"="museum"', '"tourism"="gallery"',
     '"shop"="second_hand"', '"shop"="charity"',
@@ -75,15 +82,25 @@ function buildQuery() {
     '"craft"="pottery"', '"craft"="jeweller"', '"craft"="sculptor"',
     '"craft"="printmaker"', '"craft"="weaver"',
   ];
-  const lines = tags.flatMap(t => [`node[${t}](${bbox});`, `way[${t}](${bbox});`]).join('\n      ');
+  // A large, architecturally complex landmark (multiple wings/courtyards
+  // unified into one building record) is commonly mapped as a `relation` in
+  // OSM, not a `way` — confirmed directly against Overpass: the Metropolitan
+  // Museum of Art is tagged tourism=museum on relation 3698894, which this
+  // query silently missed for every market/run until relation[...] was
+  // added here. normalizeVenue() already handles it with no further changes
+  // — its lat/lng extraction only special-cases 'node' vs "anything else
+  // with a center", which a relation's `out center` output satisfies the
+  // same way a way's does.
+  const lines = tags.flatMap(t => [`node[${t}](${bbox});`, `way[${t}](${bbox});`, `relation[${t}](${bbox});`]).join('\n      ');
   // 180s, not Overpass's more common 90s default — this query unions 15
-  // node/way filters across all of NYC (1300+ elements), and a couple of
-  // the shop=* filters alone (books, second_hand) are large enough on their
-  // own that 90s risked a silent partial/truncated response under load.
+  // node/way/relation filters across all of NYC (1300+ elements), and a
+  // couple of the shop=* filters alone (books, second_hand) are large
+  // enough on their own that 90s risked a silent partial/truncated
+  // response under load.
   return `[out:json][timeout:180];\n    (\n      ${lines}\n    );\n    out center;`;
 }
 
-function extractAddress(tags) {
+function extractAddress(tags, marketSlug) {
   const housenumber = tags['addr:housenumber'];
   const street      = tags['addr:street'];
   let line   = housenumber && street ? `${housenumber} ${street}` : (street ?? null);
@@ -97,20 +114,20 @@ function extractAddress(tags) {
   }
 
   const cityRegion = region && postal ? `${region} ${postal}` : region;
-  const full = [line, city, cityRegion].filter(Boolean).join(', ') || 'New York, NY';
+  const full = [line, city, cityRegion].filter(Boolean).join(', ') || FALLBACK_ADDRESS[marketSlug];
   return { line, city, region, postal, full };
 }
 
-function normalizeVenue(el) {
+function normalizeVenue(el, marketSlug, bboxConfig) {
   const tags = el.tags ?? {};
   const name = tags.name?.trim();
   if (!name) return null;
 
   const lat = el.type === 'node' ? el.lat  : el.center?.lat;
   const lng = el.type === 'node' ? el.lon  : el.center?.lon;
-  if (lat == null || lng == null || !inNYC(lat, lng)) return null;
+  if (lat == null || lng == null || !inBbox(lat, lng, bboxConfig)) return null;
 
-  const { line, city, region, postal, full } = extractAddress(tags);
+  const { line, city, region, postal, full } = extractAddress(tags, marketSlug);
   const categoryInfo = getCategory(tags);
 
   return {
@@ -137,18 +154,19 @@ function normalizeVenue(el) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function fetchVenues() {
+export async function fetchVenues(marketSlug = 'nyc') {
+  const bboxConfig = getMarket(marketSlug).coreBbox;
   const res = await fetch(OVERPASS_URL, {
     method:  'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body:    `data=${encodeURIComponent(buildQuery())}`,
+    body:    `data=${encodeURIComponent(buildQuery(bboxConfig))}`,
   });
 
   if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
 
   const { elements = [], remark } = await res.json();
   if (!elements.length) {
-    console.warn('[local-spots] 0 elements returned — Overpass may be rate-limited');
+    console.warn(`[local-spots] 0 elements returned for ${marketSlug} — Overpass may be rate-limited`);
   }
   // Overpass can return a truncated result set under load without an HTTP
   // error — it signals this via `remark` rather than failing outright, so a
@@ -159,8 +177,8 @@ export async function fetchVenues() {
     console.warn(`[local-spots] Overpass remark (possible truncation): ${remark}`);
   }
 
-  const venues = elements.map(normalizeVenue).filter(Boolean);
-  console.log(`[local-spots] ${venues.length} venues from OSM; enriching those with websites…`);
+  const venues = elements.map(el => normalizeVenue(el, marketSlug, bboxConfig)).filter(Boolean);
+  console.log(`[local-spots] ${venues.length} venues from OSM for ${marketSlug}; enriching those with websites…`);
 
   let enriched = 0;
   for (const venue of venues) {

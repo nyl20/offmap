@@ -26,6 +26,13 @@
   flex: none;
 }
 
+.brandLink {
+  display: flex;
+  align-items: baseline;
+  text-decoration: none;
+  color: inherit;
+}
+
 .brand {
   font-size: 22px;
   font-weight: 800;
@@ -35,12 +42,6 @@
 
 .brand .dot {
   color: var(--icon-fill, var(--color-mint));
-}
-
-.brandSub {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text-secondary);
 }
 
 .actions {
@@ -68,8 +69,17 @@
   outline-offset: 2px;
 }
 
+/* Same solid-fill treatment as the nav tabs' itemActive (segmented-toggle)
+   and the map's pillActive/drawButtonActive — --color-on-fill flips light/
+   dark per theme so text stays readable against the solid accent fill. */
+.iconBtnActive {
+  background: var(--icon-fill, var(--color-mint));
+  backdrop-filter: blur(8px);
+  color: var(--color-on-fill, #fffdf6);
+}
+
 @media (max-width: 640px) {
-  .brandSub {
+  .marketWrap {
     display: none;
   }
 }

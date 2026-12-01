@@ -2,7 +2,7 @@ import { parse } from 'csv-parse/sync';
 import { readFileSync } from 'fs';
 import { getDb } from '../db/supabase.js';
 import { upsertVenue, insertEvent, classifyRow } from '../db/funnel.js';
-import { isIrrelevantVenueName } from '../scrapers/utils.js';
+import { isIrrelevantVenueName, validateImageUrl } from '../scrapers/utils.js';
 
 // Required CSV columns
 const REQUIRED_FIELDS = ['title', 'venue_name', 'venue_address', 'start_time', 'source_url'];
@@ -67,6 +67,13 @@ export async function ingestCsv(filePath) {
 
     try {
       const classification = classifyRow(row);
+      // Rejects logo/icon/nav images and anything too small to be real
+      // photography before they ever reach the DB — same as runner.js's
+      // event branch. upsert_venue's COALESCE and insert_event's ON
+      // CONFLICT DO NOTHING mean a bad image_url written here is never
+      // fixed by a later re-scrape.
+      row.venue_image_url = await validateImageUrl(row.venue_image_url);
+      row.image_url = await validateImageUrl(row.image_url);
       const venueId = await upsertVenue(db, row, classification);
       const confidenceScore = row.confidence_score ? parseFloat(row.confidence_score) : null;
       const inserted = await insertEvent(db, venueId, { ...row, confidence_score: confidenceScore }, fetchedAt, classification);

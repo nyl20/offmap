@@ -1,15 +1,140 @@
-import { Stack } from 'expo-router';
+import { DateTimePicker } from '@expo/ui/community/datetime-picker';
+import { SegmentedControl } from '@expo/ui/community/segmented-control';
+import { getProfile, updateCommunitySubmission, type ProfileRow } from '@offmap/db';
+import { useMutation } from '@tanstack/react-query';
+import { Stack, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Palette } from '@/constants/theme';
+import { submitCommunitySubmission } from '@/data/submissions';
+import { useAuth } from '@/lib/auth-context';
+import { pickAndCompressPhoto, uploadSubmissionPhoto } from '@/lib/upload-photo';
+import { supabase } from '@/lib/supabase';
 
-const categoryOptions = ['Music', 'Food', 'Art', 'Market', 'Pop-up', 'Other'];
+type Kind = 'event' | 'place';
+
+const priceOptions = ['< $10', '$10-$20', '$20-$30', '$30-$40', '$40-$50', '$50+', 'Donation encouraged', 'Custom'];
 
 export default function SuggestEventScreen() {
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
+  const [profile, setProfile] = useState<ProfileRow | null>(null);
+
+  const [kind, setKind] = useState<Kind>('event');
+  const [name, setName] = useState('');
+  const [link, setLink] = useState('');
+  const [address, setAddress] = useState('');
+  const [dateTime, setDateTime] = useState<Date | null>(null);
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [priceOption, setPriceOption] = useState<string | null>(null);
+  const [customPrice, setCustomPrice] = useState('');
+  const [description, setDescription] = useState('');
+  const [photo, setPhoto] = useState<{ uri: string; width: number; height: number } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user || !supabase) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setProfile(null);
+      return;
+    }
+    getProfile(supabase, user.id).then(setProfile).catch(() => setProfile(null));
+  }, [user]);
+
+  const mutation = useMutation({
+    mutationFn: async (input: Parameters<typeof submitCommunitySubmission>[0]) => {
+      const submission = await submitCommunitySubmission(input);
+      // The submission itself is already saved at this point — a failed
+      // image attach (a rejected photo, a flaky upload) shouldn't block
+      // navigating away or invite a duplicate resubmit. Same ordering as
+      // feedback/new.tsx's mutationFn.
+      if (photo && supabase && user) {
+        try {
+          const imageStoragePath = await uploadSubmissionPhoto(supabase, photo, submission.id, user.id);
+          await updateCommunitySubmission(supabase, submission.id, { imageStoragePath });
+        } catch (err) {
+          console.error('failed to attach submission image', err);
+        }
+      }
+      return submission;
+    },
+    onSuccess: () => router.back(),
+  });
+
+  async function handlePickPhoto() {
+    const picked = await pickAndCompressPhoto();
+    if (picked) setPhoto(picked);
+  }
+
+  function handleSubmit() {
+    setFormError(null);
+
+    if (!name.trim() || !link.trim() || !address.trim()) {
+      setFormError('Please fill out all required fields.');
+      return;
+    }
+    if (kind === 'event' && !dateTime) {
+      setFormError('Please choose a date and time for this event.');
+      return;
+    }
+    if (!user) {
+      setFormError('Please sign in to submit.');
+      return;
+    }
+
+    const priceText =
+      kind === 'event' ? (priceOption === 'Custom' ? customPrice.trim() || null : priceOption) : null;
+
+    mutation.mutate({
+      kind,
+      name: name.trim(),
+      link: link.trim(),
+      address: address.trim(),
+      startTime: kind === 'event' ? dateTime!.toISOString() : null,
+      priceText,
+      description: description.trim() || null,
+      submittedByUserId: user.id,
+    });
+  }
+
+  if (authLoading) {
+    return (
+      <ThemedView style={styles.container}>
+        <Stack.Screen options={{ title: 'Share an event' }} />
+        <SafeAreaView edges={['top']} style={styles.content} />
+      </ThemedView>
+    );
+  }
+
+  if (!user) {
+    return (
+      <ThemedView style={styles.container}>
+        <Stack.Screen options={{ title: 'Share an event' }} />
+        <SafeAreaView edges={['top']} style={styles.content}>
+          <View style={styles.hero}>
+            <View style={styles.heroIcon}>
+              <MapMarkerPlusIcon />
+            </View>
+            <View style={styles.heroCopy}>
+              <ThemedText style={styles.title}>Know about an event? Put it on the map!</ThemedText>
+              <ThemedText style={styles.subtitle}>
+                Sign in to submit an event or place — so we know who to thank.
+              </ThemedText>
+            </View>
+          </View>
+          <Pressable style={styles.submitButton} onPress={() => router.push('/sign-in')}>
+            <ThemedText style={styles.submitButtonText}>Sign in</ThemedText>
+          </Pressable>
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
+
   return (
     <ThemedView style={styles.container}>
       <Stack.Screen options={{ title: 'Share an event' }} />
@@ -27,37 +152,120 @@ export default function SuggestEventScreen() {
         </SafeAreaView>
 
         <View style={styles.form}>
-          <Field label="Event name*" placeholder="Jazz night behind the bookstore" />
-          <Field label="Official website or post*" placeholder="https://..." keyboardType="url" />
-          <Field label="Where did you hear about it?" placeholder="Flyer, friend, group chat, venue board..." />
-          <Field label="Location" placeholder="Venue name, address, or cross streets" />
           <View style={styles.field}>
-            <ThemedText style={styles.label}>Category</ThemedText>
-            <ScrollView
-              contentContainerStyle={styles.categoryRail}
-              horizontal
-              showsHorizontalScrollIndicator={false}>
-              {categoryOptions.map((category, index) => (
-                <Pressable
-                  key={category}
-                  style={[styles.categoryPill, index === 0 && styles.categoryPillActive]}>
-                  <ThemedText
-                    style={[styles.categoryPillText, index === 0 && styles.categoryPillTextActive]}>
-                    {category}
-                  </ThemedText>
-                </Pressable>
-              ))}
-            </ScrollView>
+            <SegmentedControl
+              values={['Event', 'Place']}
+              selectedIndex={kind === 'event' ? 0 : 1}
+              onValueChange={(value) => setKind(value === 'Event' ? 'event' : 'place')}
+            />
           </View>
-          <Field label="Pics or poster" placeholder="Add image upload later" trailingIcon="photo" />
+
+          <Pressable style={styles.imageButton} onPress={handlePickPhoto}>
+            <ThemedText style={styles.imageButtonLabel}>
+              {photo ? 'Photo attached' : 'Add a pic or poster (optional)'}
+            </ThemedText>
+            <SymbolView name={{ ios: 'photo', web: 'image' }} size={16} tintColor={Palette.sunflowerGold} />
+          </Pressable>
+
+          <Field
+            label={kind === 'event' ? 'Event name*' : 'Place name*'}
+            placeholder={kind === 'event' ? 'Jazz night behind the bookstore' : 'The corner bookstore'}
+            value={name}
+            onChangeText={setName}
+          />
+          <Field
+            label="Official website or post*"
+            placeholder="https://..."
+            keyboardType="url"
+            value={link}
+            onChangeText={setLink}
+          />
+          <Field
+            label="Address*"
+            placeholder="Street address or cross streets"
+            value={address}
+            onChangeText={setAddress}
+          />
+
+          {kind === 'event' ? (
+            <View style={styles.field}>
+              <ThemedText style={styles.label}>Date &amp; time*</ThemedText>
+              <Pressable
+                style={styles.inputShell}
+                onPress={() => setShowDatePicker((visible) => !visible)}>
+                <ThemedText style={styles.input}>
+                  {dateTime ? formatDateTime(dateTime) : 'Select date & time'}
+                </ThemedText>
+              </Pressable>
+              {showDatePicker ? (
+                <DateTimePicker
+                  mode="datetime"
+                  value={dateTime ?? new Date()}
+                  minimumDate={new Date()}
+                  onValueChange={(_event, date) => {
+                    setDateTime(date);
+                    setShowDatePicker(false);
+                  }}
+                  onDismiss={() => setShowDatePicker(false)}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          {kind === 'event' ? (
+            <View style={styles.field}>
+              <ThemedText style={styles.label}>Price</ThemedText>
+              <ScrollView
+                contentContainerStyle={styles.categoryRail}
+                horizontal
+                showsHorizontalScrollIndicator={false}>
+                {priceOptions.map((option) => (
+                  <Pressable
+                    key={option}
+                    onPress={() => setPriceOption(option)}
+                    style={[styles.categoryPill, priceOption === option && styles.categoryPillActive]}>
+                    <ThemedText
+                      style={[styles.categoryPillText, priceOption === option && styles.categoryPillTextActive]}>
+                      {option}
+                    </ThemedText>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              {priceOption === 'Custom' ? (
+                <Field
+                  label="Custom price"
+                  placeholder="e.g. $15 suggested"
+                  value={customPrice}
+                  onChangeText={setCustomPrice}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
           <Field
             label="Notes"
             multiline
             placeholder="What should people know before they go?"
+            value={description}
+            onChangeText={setDescription}
           />
 
-          <Pressable style={styles.submitButton}>
-            <ThemedText style={styles.submitButtonText}>Share suggestion</ThemedText>
+          <View style={styles.field}>
+            <ThemedText style={styles.label}>Who can we thank? ♥</ThemedText>
+            <View style={styles.inputShell}>
+              <ThemedText style={styles.input}>{profile?.username ?? user.email ?? 'Signed in'}</ThemedText>
+            </View>
+          </View>
+
+          {formError ? <ThemedText style={styles.error}>{formError}</ThemedText> : null}
+          {mutation.isError ? (
+            <ThemedText style={styles.error}>Could not submit — try again.</ThemedText>
+          ) : null}
+
+          <Pressable style={styles.submitButton} onPress={handleSubmit} disabled={mutation.isPending}>
+            <ThemedText style={styles.submitButtonText}>
+              {mutation.isPending ? 'Sharing…' : 'Share suggestion'}
+            </ThemedText>
           </Pressable>
         </View>
       </ScrollView>
@@ -65,18 +273,29 @@ export default function SuggestEventScreen() {
   );
 }
 
+function formatDateTime(date: Date): string {
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 function Field({
   keyboardType,
   label,
   multiline,
+  onChangeText,
   placeholder,
-  trailingIcon,
+  value,
 }: {
   keyboardType?: 'default' | 'url';
   label: string;
   multiline?: boolean;
+  onChangeText?: (text: string) => void;
   placeholder: string;
-  trailingIcon?: 'photo';
+  value?: string;
 }) {
   return (
     <View style={styles.field}>
@@ -85,13 +304,12 @@ function Field({
         <TextInput
           keyboardType={keyboardType}
           multiline={multiline}
+          onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={Palette.powderBlue}
           style={[styles.input, multiline && styles.inputTall]}
+          value={value}
         />
-        {trailingIcon ? (
-          <SymbolView name={{ ios: 'photo', web: 'image' }} size={18} tintColor={Palette.sunflowerGold} />
-        ) : null}
       </View>
     </View>
   );
@@ -159,6 +377,17 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  imageButton: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  imageButtonLabel: {
+    color: Palette.sunflowerGold,
+    fontSize: 13,
+    fontWeight: '700',
+  },
   inputShell: {
     alignItems: 'center',
     backgroundColor: Palette.glassStrong,
@@ -207,6 +436,11 @@ const styles = StyleSheet.create({
   },
   categoryPillTextActive: {
     color: Palette.deepNavy,
+  },
+  error: {
+    color: Palette.coral,
+    fontSize: 13,
+    fontWeight: '700',
   },
   submitButton: {
     alignItems: 'center',

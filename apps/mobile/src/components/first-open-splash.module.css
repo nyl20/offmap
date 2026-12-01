@@ -1,0 +1,99 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.finishing {
+  animation: splashFadeOut var(--fade-ms, 500ms) ease forwards;
+}
+
+@keyframes splashFadeOut {
+  to {
+    opacity: 0;
+  }
+}
+
+.textRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 28px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.wordStage {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+}
+
+.ghost {
+  visibility: hidden;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.word {
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+  background-size: cover;
+  background-position: center;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 800;
+}
+
+.wordOut {
+  animation-name: scrollOut;
+  animation-duration: var(--swap-ms, 900ms);
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: forwards;
+}
+
+.wordIn {
+  animation-name: scrollIn;
+  animation-duration: var(--swap-ms, 900ms);
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: forwards;
+}
+
+@keyframes scrollOut {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--travel-px, 48px));
+  }
+}
+
+@keyframes scrollIn {
+  from {
+    transform: translateY(calc(var(--travel-px, 48px) * -1));
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wordOut {
+    display: none;
+  }
+
+  .wordIn {
+    animation: none;
+    transform: translateY(0);
+  }
+
+  .finishing {
+    animation: none;
+  }
+}

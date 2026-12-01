@@ -13,12 +13,25 @@
   object-fit: cover;
 }
 
+.clickable {
+  cursor: zoom-in;
+}
+
+.hero.portrait {
+  aspect-ratio: 4 / 5;
+}
+
+.hero.landscape {
+  aspect-ratio: 4 / 3;
+}
+
 .fallback {
   width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: linear-gradient(135deg, var(--fallback-tint, var(--color-bg-elevated)), var(--color-bg-elevated));
 }
 
 .floatBtn {
@@ -37,9 +50,8 @@
   cursor: pointer;
 }
 
-/* Contrast exception: these sit on a dark circle over a photo (or mint once
-   saved), so they must keep that color rather than the light-mode
-   --icon-line default. */
+/* Contrast exception: sits on a dark circle over a photo, so it must keep
+   that color rather than the light-mode --icon-line default. */
 .floatBtn svg {
   color: inherit;
 }
@@ -48,18 +60,38 @@
   left: 18px;
 }
 
-.save {
+/* Overrides FavoriteButton's own card-corner sizing (30px at 8px) to match
+   this hero's larger floating controls — doubled selector to out-specify
+   favorite-button.module.css's single-class .favorite rule regardless of
+   which module's CSS loads last. */
+.save.save {
+  position: absolute;
+  top: 18px;
   right: 18px;
+  width: 40px;
+  height: 40px;
 }
 
-.saved {
-  background: var(--color-mint);
-  color: #10261f;
+/* Same override, same reasoning, for BeenButton — sits just to the left of
+   .save (18 + 40 + 8 gap). */
+.been.been {
+  position: absolute;
+  top: 18px;
+  right: 66px;
+  width: 40px;
+  height: 40px;
 }
 
 @media (max-width: 640px) {
   .hero {
     aspect-ratio: 1 / 1;
     border-radius: var(--radius-lg);
+  }
+}
+
+@media (max-width: 900px) {
+  .hero.portrait,
+  .hero.landscape {
+    aspect-ratio: 1 / 1;
   }
 }

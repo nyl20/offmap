@@ -37,3 +37,41 @@ export function isPointInPolygon(
   }
   return inside;
 }
+
+// Equirectangular projection centered at segment `a`, scaling lng by cos(lat)
+// to correct for meridian convergence — same "flat planar, fine at
+// neighborhood/city scale" reasoning as isPointInPolygon above, just applied
+// to project a point onto a line segment rather than test containment.
+// Returns the closest point ON the segment to `p` (clamped to the endpoints).
+function closestPointOnSegment(
+  p: { lat: number; lng: number },
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): { lat: number; lng: number } {
+  const cosLat = Math.cos((a.lat * Math.PI) / 180) || 1e-9;
+  const ax = a.lng * cosLat;
+  const ay = a.lat;
+  const bx = b.lng * cosLat;
+  const by = b.lat;
+  const px = p.lng * cosLat;
+  const py = p.lat;
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+  return { lat: a.lat + t * (b.lat - a.lat), lng: a.lng + t * (b.lng - a.lng) };
+}
+
+// Minimum distance from `point` to any segment of `route` — the route-mode
+// equivalent of isPointInPolygon, used to decide which venues/events count
+// as "along the selected route" instead of "inside the drawn shape".
+export function distanceToRouteMeters(point: { lat: number; lng: number }, route: { lat: number; lng: number }[]): number {
+  if (route.length < 2) return Infinity;
+  let min = Infinity;
+  for (let i = 0; i < route.length - 1; i++) {
+    const closest = closestPointOnSegment(point, route[i], route[i + 1]);
+    const d = haversineMeters(point, closest);
+    if (d < min) min = d;
+  }
+  return min;
+}

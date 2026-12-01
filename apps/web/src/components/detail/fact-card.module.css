@@ -1,5 +1,5 @@
 .card {
-  background: var(--color-bg-elevated);
+  background: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 14px;
@@ -11,9 +11,9 @@
 .label {
   font-size: 10.5px;
   font-weight: 700;
-  color: var(--color-text-tertiary);
+  color: var(--color-label-accent);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
 }
 
 .value {

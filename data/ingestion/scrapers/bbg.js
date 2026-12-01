@@ -43,8 +43,17 @@ function parseBbgDate(raw) {
     if (mon !== undefined) {
       const now = new Date();
       let d = new Date(year, mon, parseInt(mdM[2]));
-      // If no explicit year and date is past, bump to next year
-      if (!yearM && d < now) d = new Date(year + 1, mon, parseInt(mdM[2]));
+      // If no explicit year and date is past, it's usually a far-future
+      // annual listing crossing the year boundary (e.g. scraped in November
+      // for "January 15") — bump to next year. But a *small* gap means the
+      // scrape just ran a few days/weeks after the event already happened;
+      // leave the past date as-is so the already-over guard in runner.js
+      // (and the hourly purge) drops it, instead of resurrecting it a year
+      // out where no filter will ever catch it again.
+      if (!yearM && d < now) {
+        const daysPast = (now - d) / 86400000;
+        if (daysPast > 45) d = new Date(year + 1, mon, parseInt(mdM[2]));
+      }
       return toISO(d);
     }
   }

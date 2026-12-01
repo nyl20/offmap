@@ -79,6 +79,12 @@
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.pills::-webkit-scrollbar {
+  display: none;
 }
 
 .pill {
@@ -98,13 +104,33 @@
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
 }
 
-.pillActive {
-  background: var(--icon-fill, var(--color-mint));
-  color: var(--color-on-fill, #10261f);
+.pill svg {
+  transition: transform 0.15s ease;
 }
 
+.pill:hover svg {
+  transform: scale(1.23);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill:hover svg {
+    transform: none;
+  }
+}
+
+.pillActive {
+  background: var(--icon-fill, var(--color-mint));
+  color: var(--color-on-fill, #fffdf6);
+}
+
+/* Text/border intentionally don't follow --icon-fill (the active category's
+   accent, e.g. mint) — on this translucent tinted background that accent is
+   too light to read in dark mode. --icon-line is already the site's dark-navy
+   "readable over a light fill" color (see globals.css); it's only defined in
+   light mode, so dark mode falls back to the equally dark-navy elevated
+   background token instead of the accent color. */
 .backPill {
-  background: var(--icon-fill-tint, rgba(141, 233, 213, 0.22));
-  border-color: var(--icon-fill, var(--color-mint));
-  color: var(--icon-fill, var(--color-mint));
+  background: var(--icon-fill-tint, rgba(147, 90, 191, 0.22));
+  border-color: var(--icon-line, var(--color-bg-elevated-2));
+  color: var(--icon-line, var(--color-bg-elevated-2));
 }

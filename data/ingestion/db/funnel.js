@@ -1,14 +1,6 @@
 import { normalizeText, buildSearchText, splitUSAddress, normalizeTags } from '../scrapers/utils.js';
 import { classify } from '../scrapers/classify.js';
-
-// NYC bounding box — pre-geocoded venue coords (from scrapers that supply
-// their own lat/lng) are validated against this before being trusted.
-export const NYC = { minLng: -74.26, maxLng: -73.70, minLat: 40.49, maxLat: 40.92 };
-
-function inNYC(lat, lng) {
-  return lat >= NYC.minLat && lat <= NYC.maxLat
-      && lng >= NYC.minLng && lng <= NYC.maxLng;
-}
+import { DEFAULT_MARKET_SLUG, getMarket, inBbox } from '../config/markets.js';
 
 function parseBool(val) {
   return ['true', '1', 'yes', 'free'].includes(String(val ?? '').toLowerCase().trim());
@@ -35,6 +27,14 @@ export function classifyRow(row) {
 export async function upsertVenue(db, row, classification) {
   const { venue_name: name, venue_address: address, venue_lat: lat, venue_lng: lng, source_name } = row;
 
+  // Defaults to 'nyc' for every scraper that doesn't set row.market — i.e.
+  // every existing NYC-only scraper, unchanged. Only sources that explicitly
+  // tag their rows (e.g. genericurl, via event_sources.market) produce
+  // anything else.
+  const market = row.market ?? DEFAULT_MARKET_SLUG;
+  const marketConfig = getMarket(market);
+  if (!marketConfig) throw new Error(`upsertVenue: unknown market "${market}"`);
+
   // Use scraper-supplied address parts when given, otherwise best-effort split
   const split = splitUSAddress(address);
   const addressLine = row.venue_address_line ?? split.line;
@@ -57,7 +57,7 @@ export async function upsertVenue(db, row, classification) {
 
   // Write pre-geocoded coords directly — saves Mapbox API calls.
   // Treat scraper-supplied coordinates as fully trusted (confidence 1.0).
-  const hasCoords = lat != null && lng != null && inNYC(lat, lng);
+  const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox);
 
   const { data, error } = await db.rpc('upsert_venue', {
     p_name: name,
@@ -79,6 +79,7 @@ export async function upsertVenue(db, row, classification) {
     p_website_url: row.venue_website_url ?? null,
     p_image_url: row.venue_image_url ?? null,
     p_description: row.venue_description ?? null,
+    p_market: market,
   });
 
   if (error) throw new Error(`upsert_venue failed: ${error.message}`);
@@ -90,6 +91,9 @@ export async function upsertVenue(db, row, classification) {
 // round trip. Returns true if a new row was inserted, false if it was a
 // duplicate source_url.
 export async function insertEvent(db, venueId, row, fetchedAt, classification) {
+  const marketConfig = getMarket(row.market ?? DEFAULT_MARKET_SLUG);
+  if (!marketConfig) throw new Error(`insertEvent: unknown market "${row.market}"`);
+
   const tagList = normalizeTags(row.tags);
 
   const normalizedTitle = normalizeText(row.title);
@@ -115,7 +119,7 @@ export async function insertEvent(db, venueId, row, fetchedAt, classification) {
     p_search_text:       searchText,
     p_start_time:        row.start_time,
     p_end_time:          row.end_time ?? null,
-    p_timezone:          row.timezone ?? 'America/New_York',
+    p_timezone:          row.timezone ?? marketConfig.timezone,
     p_recurrence_rule:   row.recurrence_rule ?? null,
     p_price_text:        row.price_text ?? null,
     p_is_free:           parseBool(row.is_free),

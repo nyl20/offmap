@@ -10,9 +10,11 @@
     "backfill-categories": "node pipelines/backfill-categories.js",
     "purge-service-trades": "node pipelines/purge-service-trade-venues.js",
     "audit-venue-quality": "node pipelines/audit-venue-quality.js",
+    "clean-images": "node pipelines/clean-images.js",
     "enrich-venues": "node pipelines/enrich-venues.js",
     "serve": "node pipelines/serve.js",
     "scrape": "node pipelines/scrape.js",
+    "scrape:metro-detroit": "node pipelines/scrape.js --market=metro-detroit --skip-geocode",
     "scrape:instagram": "node pipelines/scrape.js instagram --skip-geocode",
     "scrape:venues": "node pipelines/scrape.js local-spots --skip-geocode",
     "scrape:genericurl": "node pipelines/scrape.js genericurl --skip-geocode",
@@ -28,6 +30,7 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "groq-sdk": "^1.6.0",
-    "node-fetch": "^3.3.2"
+    "node-fetch": "^3.3.2",
+    "probe-image-size": "^7.4.0"
   }
 }

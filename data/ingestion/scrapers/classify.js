@@ -18,7 +18,6 @@ export const CATEGORIES = [
   'Arts & Crafts',
   'Arts & Performance',
   'Outdoors & Nature',
-  'Food & Drink',
   'Community & Culture',
   'Talks & Education',
   'Wellness',
@@ -50,8 +49,12 @@ const CATEGORY_ALIASES = {
 // Phrases that always resolve to a fixed multi-category + sub-category pair,
 // regardless of any other signal in the text.
 const HARD_RULES = [
-  { test: /farmers market/, categories: ['Food & Drink', 'Shopping'], subCategories: ['Farmers Market'] },
-  { test: /sample sale/,    categories: ['Fashion', 'Shopping'],      subCategories: ['Sample Sale'] },
+  // Food & Drink deliberately doesn't exist as a category (see classify()'s
+  // doc comment) — a farmers market is fundamentally a shopping activity
+  // (browsing/buying from stalls), so that half of the signal survives on
+  // its own; "eating/drinking" alone isn't a category here.
+  { test: /farmers market/, categories: ['Shopping'], subCategories: ['Farmers Market'] },
+  { test: /sample sale/,    categories: ['Fashion', 'Shopping'], subCategories: ['Sample Sale'] },
 ];
 
 // Keyword -> category/sub-category rules. Order doesn't matter — every
@@ -85,6 +88,8 @@ const RULES = [
   { test: /\b(burlesque|cabaret)\b/, categories: ['Arts & Performance'], subCategories: ['Burlesque'] },
   { test: /\b(poetry slam|spoken word)\b/, categories: ['Arts & Performance'], subCategories: ['Spoken Word'] },
   { test: /\b(film screening|movie night|short film)\b/, categories: ['Arts & Performance'], subCategories: ['Film'] },
+  { test: /\bdocumentary(?:ies)?\b/, categories: ['Arts & Performance'], subCategories: ['Film'] },
+  { test: /\bfilm festival\b/, categories: ['Arts & Performance'], subCategories: ['Film'] },
 
   // Outdoors & Nature
   { test: /\b(hike|hiking|nature walk|trail walk)\b/, categories: ['Outdoors & Nature'], subCategories: ['Hiking'] },
@@ -94,13 +99,12 @@ const RULES = [
   { test: /\b(kayak|canoe|paddle)\b/, categories: ['Outdoors & Nature'], subCategories: ['Paddling'] },
   { test: /\bpark cleanup\b/, categories: ['Outdoors & Nature'], subCategories: ['Park Cleanup'] },
 
-  // Food & Drink
-  { test: /\b(wine tasting|beer tasting|whisky tasting|whiskey tasting|tasting menu)\b/, categories: ['Food & Drink'], subCategories: ['Tasting'] },
-  { test: /\bhappy hour\b/, categories: ['Food & Drink'], subCategories: ['Happy Hour'] },
-  { test: /\b(supper club|dinner party|pop-?up restaurant|pop-?up dinner)\b/, categories: ['Food & Drink'], subCategories: ['Supper Club'] },
-  { test: /\b(food festival|food crawl|restaurant week)\b/, categories: ['Food & Drink'], subCategories: ['Food Festival'] },
-  { test: /\bbrunch\b/, categories: ['Food & Drink'], subCategories: ['Brunch'] },
-  { test: /\bfood\b/, categories: ['Food & Drink'], subCategories: ['Food'] },
+  // Food & Drink deliberately has no rules — eating/drinking alone isn't a
+  // category here (see classify()'s doc comment). A bar/restaurant event
+  // still gets categorized normally if it matches some OTHER rule (a book
+  // club, a live-music night); a pure tasting/happy-hour/brunch/supper-club
+  // event with no such hook now gets no category, which is the intended
+  // outcome — see db/venue-quality.js and 20261007000000_remove_food_drink_category.sql.
 
   // Community & Culture
   { test: /\b(volunteer|volunteering)\b/, categories: ['Community & Culture'], subCategories: ['Volunteering'] },
@@ -138,6 +142,13 @@ function buildClassificationText({ title, description, category, tags, venue_nam
 /**
  * Classify free-text event/venue fields into the controlled top-level
  * `categories` and freeform `sub_categories`. Pure function of its inputs.
+ *
+ * Deliberately no "Food & Drink" category: eating/drinking alone isn't a
+ * reason to surface a place in this app. A bar hosting a book club is found
+ * under Talks & Education (the book club is the real draw); a bar with no
+ * hook beyond tasting/happy hour/brunch/supper club gets no category at all
+ * — see 20261007000000_remove_food_drink_category.sql for the matching
+ * schema/data change.
  *
  * `subCategoryHint`, when given, is added to sub_categories unconditionally
  * — it's a scraper-supplied signal (e.g. local-spots.js resolving an OSM

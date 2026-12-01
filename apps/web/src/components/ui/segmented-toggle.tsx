@@ -31,7 +31,10 @@ export function SegmentedToggle({ items, activeKey, onChange, size = 'md', ...re
     function measure() {
       const track = trackRef.current;
       const el = itemRefs.current.get(activeKey);
-      if (!track || !el) return;
+      if (!track || !el) {
+        setIndicator(null);
+        return;
+      }
       const trackRect = track.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
       setIndicator({ left: elRect.left - trackRect.left, width: elRect.width });

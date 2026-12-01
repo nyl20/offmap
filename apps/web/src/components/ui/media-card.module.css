@@ -30,6 +30,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  /* --fallback-tint is set inline per-card to the category's accent color;
+     the diagonal fade down to the neutral surface is what makes the
+     no-image state read as an intentional empty state rather than a flat
+     color swatch. */
+  background: linear-gradient(135deg, var(--fallback-tint, var(--color-bg-elevated)), var(--color-bg-elevated));
 }
 
 .badge {

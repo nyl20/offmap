@@ -1,6 +1,8 @@
 import fetch from 'node-fetch';
 import { load } from 'cheerio';
 
+import { validateImageUrl } from '../utils.js';
+
 const USER_AGENT = 'offmap-bot/1.0 (NYC events discovery app)';
 const TIMEOUT_MS = 7000;
 
@@ -100,9 +102,12 @@ export async function enrichVenue(websiteUrl, venueName) {
     const relevanceText = [pageTitle, trimmedDescription].filter(Boolean).join(' ');
     if (relevanceText && !looksRelevant(venueName, relevanceText)) return empty;
 
-    const image_url = ld.image_url
-      ?? $('meta[property="og:image"]').attr('content')
-      ?? null;
+    // Rejects logo/icon/nav images and anything too small to be real
+    // photography — a site's og:image sometimes falls back to its own logo
+    // when no article/product image is set.
+    const image_url = await validateImageUrl(
+      ld.image_url ?? $('meta[property="og:image"]').attr('content') ?? null
+    );
 
     const phone = ld.phone ?? (() => {
       const href = $('a[href^="tel:"]').first().attr('href');
