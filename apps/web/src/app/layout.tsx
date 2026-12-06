@@ -4,6 +4,7 @@ import { PageTransitionProvider } from '@/components/layout/page-transition-prov
 import { SiteHeader } from '@/components/layout/site-header';
 import { IntroSplash } from '@/components/splash/intro-splash';
 import { AuthProvider } from '@/lib/auth-context';
+import { CategoryOrderProvider } from '@/lib/category-order';
 import { MarketProvider } from '@/lib/market-context';
 
 import './globals.css';
@@ -14,8 +15,8 @@ import './globals.css';
 // client-only, see market-context.tsx), so this can't be made accurate to
 // whichever market a returning visitor last picked.
 export const metadata: Metadata = {
-  title: 'OFFMAP — Real events & spots near you',
-  description: 'Music, food, museums, wellness and more — real events and permanent spots, pulled live.',
+  title: 'OFFMAP — Niche exhibits & places near you',
+  description: 'Niche exhibits and places around you — new art shows, unique museum exhibits, indie bookstores, artist debuts and more.',
 };
 
 // Sets data-theme before paint so a stored light-mode preference (see
@@ -58,12 +59,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <IntroSplash />
         <AuthProvider>
-          <MarketProvider>
-            <PageTransitionProvider>
-              <SiteHeader />
-              {children}
-            </PageTransitionProvider>
-          </MarketProvider>
+          <CategoryOrderProvider>
+            <MarketProvider>
+              <PageTransitionProvider>
+                <SiteHeader />
+                {children}
+              </PageTransitionProvider>
+            </MarketProvider>
+          </CategoryOrderProvider>
         </AuthProvider>
       </body>
     </html>

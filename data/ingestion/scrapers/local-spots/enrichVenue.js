@@ -25,7 +25,7 @@ function significantWords(text) {
   return text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length >= 4 && !STOPWORDS.has(w));
 }
 
-function looksRelevant(venueName, text) {
+export function looksRelevant(venueName, text) {
   const wanted = significantWords(venueName ?? '');
   if (!wanted.length) return true; // nothing distinctive to verify against
   return wanted.some(w => text.toLowerCase().includes(w));

@@ -2,9 +2,9 @@
 
 import { CSSProperties, useEffect, useRef, useState } from 'react';
 
+import { toggleTheme } from '@/lib/theme';
 import styles from './pull-chain.module.css';
 
-const THEME_KEY = 'offmap-theme';
 const HIDE_AFTER_MS = 60_000;
 const RETRACT_MS = 600;
 const BEAD_COUNT = 10;
@@ -71,14 +71,7 @@ export function PullChain() {
   if (!visible) return null;
 
   function handlePull() {
-    const root = document.documentElement;
-    const next = root.dataset.theme === 'light' ? 'dark' : 'light';
-    root.dataset.theme = next;
-    try {
-      window.localStorage.setItem(THEME_KEY, next);
-    } catch {
-      // Private browsing / storage disabled — theme just won't persist across reloads.
-    }
+    toggleTheme();
 
     setTugging(true);
     if (tugTimer.current) clearTimeout(tugTimer.current);

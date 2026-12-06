@@ -46,6 +46,9 @@ export type VenueRow = {
   rating_count: number;
   categories: string[];
   sub_categories: string[];
+  // Representative category when a human/reviewed pass has set one; null
+  // otherwise. Read via venuePrimaryCategory() from @offmap/shared.
+  primary_category?: string | null;
   is_featured: boolean;
   market: VenueMarket;
 };
@@ -59,6 +62,10 @@ export type EventRow = {
   sub_categories: string[];
   start_time: string;
   end_time: string | null;
+  /** 'exhibition' = a museum/gallery show with a date range (start = opening
+   * day, end = closing day), shown while on view rather than only until it
+   * starts. See supabase/migrations/20261203000000_add_exhibitions.sql. */
+  event_kind: 'event' | 'exhibition';
   price_text: string | null;
   is_free: boolean;
   image_url: string | null;
@@ -73,6 +80,12 @@ export type EventRow = {
   source_name: string | null;
   external_id: string | null;
   tags: string[];
+  // 20261206000000_add_organizers.sql — set when an approved organizer
+  // posted (or claimed) this event; null for every scraped event.
+  organizer_id: string | null;
+  going_count: number;
+  /** Organizer-chosen CTA text ("Get on the list"); null = derived label. */
+  cta_label: string | null;
 };
 
 // Minimal venue shape embedded in an event-with-venue join — just enough for
@@ -104,6 +117,8 @@ export type ProfileRow = {
   username: string;
   display_name: string | null;
   avatar_url: string | null;
+  /** The user's ranked browse categories; null = canonical order. See resolveCategoryOrder(). */
+  category_order: string[] | null;
   created_at: string;
 };
 
@@ -248,3 +263,174 @@ export type FeedbackCommentRow = {
 export type FeedbackCommentWithAuthorRow = FeedbackCommentRow & {
   profiles: { username: string };
 };
+
+// ============================================================ organizers ====
+// See supabase/migrations/20261206000000_add_organizers.sql. status is only
+// ever changed by an admin (organizers_guard trigger), never by the owner.
+
+export type OrganizerStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+
+export type OrganizerType =
+  | 'promoter_collective'
+  | 'musician_dj'
+  | 'venue_business'
+  | 'gallery_museum'
+  | 'nonprofit_community'
+  | 'brand'
+  | 'other';
+
+export type OrganizerRow = {
+  id: string;
+  slug: string;
+  display_name: string;
+  organizer_type: OrganizerType;
+  bio: string | null;
+  categories: string[];
+  market: VenueMarket;
+  home_venue_id: number | null;
+  website_url: string | null;
+  instagram_handle: string | null;
+  tiktok_handle: string | null;
+  soundcloud_url: string | null;
+  spotify_url: string | null;
+  youtube_url: string | null;
+  bandcamp_url: string | null;
+  facebook_url: string | null;
+  avatar_path: string | null;
+  banner_path: string | null;
+  accent_color: string | null;
+  status: OrganizerStatus;
+  verified: boolean;
+  // 20261207000000_organizer_extras.sql
+  map_pin_style: 'default' | 'emoji' | 'logo';
+  map_pin_emoji: string | null;
+  show_music_player: boolean;
+  pinned_event_id: number | null;
+  follower_count: number;
+  weekly_digest: boolean;
+  last_digest_sent_at: string | null;
+  submitted_at: string;
+  approved_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EventFrequency = 'one_off' | 'monthly' | 'few_per_month' | 'weekly_plus';
+export type AudienceSize = 'under_50' | '50_200' | '200_1000' | '1000_plus';
+
+export type OrganizerApplicationRow = {
+  organizer_id: string;
+  contact_email: string;
+  contact_phone: string | null;
+  event_frequency: EventFrequency | null;
+  typical_audience_size: AudienceSize | null;
+  ticketing_platforms: string[];
+  past_event_links: string[];
+  venue_relationship: string | null;
+  anything_else: string | null;
+  agreed_guidelines_at: string;
+  review_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EventInteractionKind = 'view' | 'link_click' | 'directions_click' | 'share' | 'social_click';
+
+/** One row of organizer_event_stats(): an event the caller organizes plus its metrics. */
+export type OrganizerEventStatsRow = {
+  event_id: number;
+  title: string;
+  start_time: string;
+  end_time: string | null;
+  review_status: string;
+  can_display: boolean;
+  venue_name: string;
+  image_url: string | null;
+  community_image_path: string | null;
+  source_name: string | null;
+  publish_at: string | null;
+  series_id: string | null;
+  views: number;
+  unique_viewers: number;
+  link_clicks: number;
+  social_clicks: number;
+  directions_clicks: number;
+  shares: number;
+  saves: number;
+  going: number;
+  been: number;
+  going_total: number;
+  rating_avg: number | null;
+  rating_count: number;
+};
+
+export type OrganizerDailyStatsRow = {
+  day: string;
+  views: number;
+  link_clicks: number;
+  saves: number;
+  going: number;
+};
+
+// ======================================================= organizer extras ====
+// See supabase/migrations/20261207000000_organizer_extras.sql.
+
+export type NotificationKind =
+  | 'new_event'
+  | 'cohost_invite'
+  | 'organizer_approved'
+  | 'organizer_rejected'
+  | 'organizer_suspended';
+
+export type NotificationRow = {
+  id: number;
+  user_id: string;
+  kind: NotificationKind;
+  organizer_id: string | null;
+  event_id: number | null;
+  body: string | null;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type NotificationWithContextRow = NotificationRow & {
+  organizers: Pick<OrganizerRow, 'slug' | 'display_name' | 'avatar_path'> | null;
+  events: { id: number; title: string; start_time: string } | null;
+};
+
+export type CohostStatus = 'pending' | 'accepted' | 'declined';
+
+export type EventCohostRow = {
+  event_id: number;
+  organizer_id: string;
+  status: CohostStatus;
+  organizers: Pick<OrganizerRow, 'id' | 'slug' | 'display_name' | 'avatar_path' | 'verified'> | null;
+};
+
+export type CohostInviteRow = {
+  event_id: number;
+  title: string;
+  start_time: string;
+  host_name: string;
+  host_slug: string;
+  status: CohostStatus;
+};
+
+export type OrganizerDropRow = { event_id: number; title: string; publish_at: string; start_time: string };
+
+export type OrganizerPhotoRow = {
+  photo_id: number;
+  storage_path: string;
+  width: number | null;
+  height: number | null;
+  event_id: number;
+  event_title: string;
+  event_visible: boolean;
+  created_at: string;
+};
+
+export type OrganizerRefStatsRow = { ref: string; views: number; link_clicks: number };
+
+export type OrganizerMapPin = Pick<OrganizerRow, 'id' | 'map_pin_style' | 'map_pin_emoji' | 'avatar_path' | 'accent_color'>;

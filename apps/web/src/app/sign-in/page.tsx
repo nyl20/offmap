@@ -2,10 +2,10 @@ import { SignInExperience } from '@/components/auth/sign-in-experience';
 
 import styles from './page.module.css';
 
-type PageProps = { searchParams: Promise<{ next?: string; error?: string }> };
+type PageProps = { searchParams: Promise<{ next?: string; error?: string; type?: string }> };
 
 export default async function SignInPage({ searchParams }: PageProps) {
-  const { next, error } = await searchParams;
+  const { next, error, type } = await searchParams;
 
   return (
     <main className="container">
@@ -16,6 +16,7 @@ export default async function SignInPage({ searchParams }: PageProps) {
       <SignInExperience
         next={next ?? '/'}
         initialError={error === 'auth' ? 'That link expired or was already used — try again.' : null}
+        initialAccountType={type === 'organizer' ? 'organizer' : null}
       />
     </main>
   );

@@ -8,3 +8,7 @@ const only        = args.filter(a => !a.startsWith('--'));
 const totals      = await runScrapers({ ...(only.length ? { only } : {}), skipGeocode, market });
 
 console.log(`\nDone — inserted: ${totals.inserted}, skipped: ${totals.skipped}, errors: ${totals.errors}`);
+// Explicit exit: a scraper fetch abandoned by runner.js's fetch timeout can
+// still hold an open socket, which would otherwise keep this process (and
+// the next day's launchd run) waiting on it forever.
+process.exit(0);

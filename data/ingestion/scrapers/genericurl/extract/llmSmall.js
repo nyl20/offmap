@@ -13,9 +13,18 @@
 // retired ("no longer available to new users"), which a `-latest` alias is
 // built to avoid.
 
+import { generateWithRetry } from './geminiRetry.js';
 import { GoogleGenAI, Type } from '@google/genai';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+// The page text (extract/annotatedText.js) keeps each listing's own link and
+// image inline as markers; asking for them back is what gives every row its
+// own source_url instead of all sharing the listing page's URL (which
+// insert_event's ON CONFLICT (source_url) collapsed to a single row).
+export const LINK_MARKER_INSTRUCTION = `The text keeps links and images inline as [link: URL] and [img: URL] markers next to the
+listing they belong to. For each event, set detail_url to the [link: ...] URL of that event's own
+page and image_url to its [img: ...] URL, copied exactly — or null if there is none. Never make up a URL.`;
 
 const SYSTEM_INSTRUCTION = `You extract event listings from webpage text for an events-map app.
 
@@ -24,7 +33,9 @@ distinct upcoming or recent event described. The text may describe zero events (
 no current listings), one event, or several. Extract each one separately.
 
 Only extract events that have a clear specific date. Do not invent or guess a date for an event
-that doesn't state one. Return an empty array if the text does not describe any specific events.`;
+that doesn't state one. Return an empty array if the text does not describe any specific events.
+
+${LINK_MARKER_INSTRUCTION}`;
 
 export const EVENT_SCHEMA = {
   type: Type.OBJECT,
@@ -38,6 +49,8 @@ export const EVENT_SCHEMA = {
     price_text:    { type: Type.STRING, nullable: true, description: 'e.g. "$20", "Free", "$15-$25"' },
     is_free:       { type: Type.BOOLEAN, nullable: true },
     ticket_url:    { type: Type.STRING, nullable: true },
+    detail_url:    { type: Type.STRING, nullable: true },
+    image_url:     { type: Type.STRING, nullable: true },
   },
   required: ['title', 'start_time'],
 };
@@ -56,6 +69,8 @@ function toRows(parsed, sourceUrl) {
     price_text:    e.price_text ?? null,
     is_free:       e.is_free === true ? 'true' : e.is_free === false ? 'false' : null,
     ticket_url:    e.ticket_url ?? null,
+    detail_url:    e.detail_url ?? null,
+    image_url:     e.image_url ?? null,
     source_url:    sourceUrl,
   }));
 }
@@ -63,18 +78,17 @@ function toRows(parsed, sourceUrl) {
 export async function extractWithSmallLLM(trimmedText, url) {
   if (!trimmedText?.trim()) return [];
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-flash-lite-latest',
+  const response = await generateWithRetry(ai, ['gemini-flash-lite-latest', 'gemini-flash-lite-latest', 'gemini-flash-lite-latest'], {
     config: {
       systemInstruction: SYSTEM_INSTRUCTION,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
-      maxOutputTokens: 2048,
+      maxOutputTokens: 8192,
     },
     contents: `Page URL: ${url}\n\nPage text:\n${trimmedText}`,
   });
 
-  const raw = response.text?.trim();
+  const raw = response?.text?.trim();
   if (!raw) return [];
 
   let parsed;

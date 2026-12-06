@@ -5,7 +5,7 @@ import type { CSSProperties } from 'react';
 import { MapPinIcon } from '@phosphor-icons/react/ssr';
 
 import type { VenueRow } from '@offmap/db';
-import { primaryCategory } from '@offmap/shared';
+import { venuePrimaryCategory } from '@offmap/shared';
 
 import { CategoryIcon } from '@/lib/icons';
 import styles from './card-expand-overlay.module.css';
@@ -53,7 +53,7 @@ export function CardExpandOverlay({ target, onFinished }: CardExpandOverlayProps
   const [backdropVisible, setBackdropVisible] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
 
-  const category = primaryCategory(venue.categories);
+  const category = venuePrimaryCategory(venue);
   const accent = category?.accent ?? 'lavender';
   const showImage = venue.image_url && !imageFailed;
 

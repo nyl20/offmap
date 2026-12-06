@@ -45,7 +45,7 @@ export function EventCard({ event, onFavoriteChange }: EventCardProps) {
         </div>
         <p className={styles.title}>{event.title}</p>
         <span className={styles.meta}>
-          {formatEventDateTime(event.startTime, event.endTime)} · {event.venue.name}
+          {formatEventDateTime(event.startTime, event.endTime, event.kind)} · {event.venue.name}
         </span>
       </Link>
       <FavoriteButton kind="event" id={event.id} onChange={onFavoriteChange} />

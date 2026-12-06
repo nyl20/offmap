@@ -1,9 +1,10 @@
 import { getDb } from '../db/supabase.js';
-import { DEFAULT_MARKET_SLUG, isMarketSlug } from '../config/markets.js';
+import { DEFAULT_MARKET_SLUG, isMarketSlug, getMarket } from '../config/markets.js';
 import { upsertVenue, insertEvent, classifyRow, purgePastEvents, purgeOrphanedTemporaryVenues, recomputeCanDisplay, recomputeDuplicateGroups, recomputeCompletenessScores, recomputeVenueCompletenessScores, mergeDuplicateVenues, recomputeVenuePermanence, recomputeVenueCanDisplay, mergeCrossNameDuplicateVenues, queueLowConfidenceVenueDuplicates } from '../db/funnel.js';
 import { geocodePendingVenues, backfillNeighborhoods, backfillAddressDetails } from '../geocoding/mapbox.js';
 import { enrichVenuesFromWebsite } from '../db/enrich-venues.js';
-import { isExcludedAudience, isIrrelevantVenueName, validateImageUrl } from '../scrapers/utils.js';
+import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
+import { removeCanceledEvent } from '../db/canceled-events.js';
 import * as reddit        from '../scrapers/reddit.js';
 import * as bbg           from '../scrapers/bbg.js';
 import * as moma          from '../scrapers/moma.js';
@@ -11,7 +12,6 @@ import * as timeout       from '../scrapers/timeout.js';
 import * as theskint      from '../scrapers/theskint.js';
 import * as untappedcities from '../scrapers/untappedcities.js';
 import * as luma          from '../scrapers/luma.js';
-import * as partiful      from '../scrapers/partiful.js';
 import * as eventbrite      from '../scrapers/eventbrite.js';
 import * as dice            from '../scrapers/dice.js';
 import * as thrillist       from '../scrapers/thrillist.js';
@@ -27,6 +27,7 @@ import * as bureau          from '../scrapers/bureau.js';
 import * as easternmarket   from '../scrapers/easternmarket.js';
 import * as dia             from '../scrapers/dia.js';
 import * as umma            from '../scrapers/umma.js';
+import * as galleriesnow     from '../scrapers/galleriesnow.js';
 import * as localSpots      from '../scrapers/local-spots.js';
 import * as genericurl        from '../scrapers/genericurl/index.js';
 
@@ -40,32 +41,74 @@ import * as genericurl        from '../scrapers/genericurl/index.js';
 // and functional (Apify fetch → Groq structured extraction on captions); to
 // resume, add back `import * as instagram from '../scrapers/instagram.js';`
 // above AND `instagram` to the array below, and set GROQ_API_KEY in .env.
+//
+// partiful — paused 2026-12-01: no reliable category source. Partiful
+// stopped populating per-event tags on partiful.com/explore (0 of 170 live
+// events), so every row arrived with category/tags empty. Checked
+// replacements: facet pages (/explore/l/nyc/live-music etc.) cap at 16
+// events each, the event page's browseMoreFacet is mostly seasonal
+// ("HOLIDAYS"), and curated section titles rotate — together ~61% coverage
+// on rotating labels. Scraper code is untouched; to resume, re-add the
+// import and `partiful` to the array below.
 const SCRAPERS = [
   reddit, bbg, moma, timeout,
-  theskint, untappedcities, luma, partiful,
+  theskint, untappedcities, luma,
   eventbrite, dice, thrillist,
   donyc, nycparks, residentadvisor, nycopendata,
   brooklynmuseum, met, museums, icp, bureau,
   easternmarket, dia, umma,
+  galleriesnow,
   localSpots,
   genericurl,
 ];
 
+// Run logging is bookkeeping only — it must never abort the run. Both of
+// these used to throw, and a single dropped connection here (the 4am
+// launchd run fires while the Mac is still waking) crashed the whole
+// process before geocoding, can_display, and completeness scoring ran:
+// 2026-11-30 died in logScrapeRunFinish, 2026-12-01 in logScrapeRunStart.
+// db/supabase.js now retries network errors too; this is the backstop.
 async function logScrapeRunStart(db, sourceName) {
-  const { data, error } = await db.from('scrape_runs').insert({ source_name: sourceName }).select('id').single();
-  if (error) throw new Error(`logScrapeRunStart failed: ${error.message}`);
-  return data.id;
+  try {
+    const { data, error } = await db.from('scrape_runs').insert({ source_name: sourceName }).select('id').single();
+    if (error) throw new Error(error.message);
+    return data.id;
+  } catch (err) {
+    console.warn(`[runner] logScrapeRunStart(${sourceName}) failed: ${err.message} — continuing without a run log row`);
+    return null;
+  }
 }
 
 async function logScrapeRunFinish(db, runId, { inserted, skipped, errorCount, errorMessage }) {
-  const { error } = await db.from('scrape_runs').update({
-    finished_at: new Date().toISOString(),
-    inserted_count: inserted,
-    skipped_count: skipped,
-    error_count: errorCount,
-    error_message: errorMessage ?? null,
-  }).eq('id', runId);
-  if (error) throw new Error(`logScrapeRunFinish failed: ${error.message}`);
+  if (runId == null) return;
+  try {
+    const { error } = await db.from('scrape_runs').update({
+      finished_at: new Date().toISOString(),
+      inserted_count: inserted,
+      skipped_count: skipped,
+      error_count: errorCount,
+      error_message: errorMessage ?? null,
+    }).eq('id', runId);
+    if (error) throw new Error(error.message);
+  } catch (err) {
+    console.warn(`[runner] logScrapeRunFinish(run ${runId}) failed: ${err.message}`);
+  }
+}
+
+// Caps a scraper's fetch phase (network only — not the per-row insert loop,
+// which has its own per-row error isolation and legitimately takes a long
+// time for big feeds like nycparks). A scraper can export its own
+// `fetchTimeoutMs` to override; venue-only scrapers (local-spots' OSM +
+// website crawl runs for hours) aren't capped unless they opt in.
+const DEFAULT_FETCH_TIMEOUT_MS = 30 * 60 * 1000;
+
+function withTimeout(promise, ms, label) {
+  if (!ms) return promise;
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 60000)} min`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 // Isolates one post-scrape maintenance stage so a failure in it (network
@@ -90,6 +133,11 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   const fetchedAt = new Date().toISOString();
   const totals    = { inserted: 0, skipped: 0, errors: 0 };
   const targets   = only ? SCRAPERS.filter(s => only.includes(s.name)) : SCRAPERS;
+  // A typo'd or renamed scraper in a caller's list (e.g. the tier lists in
+  // scripts/run-daily-scrape.sh) would otherwise just silently never run.
+  for (const n of only ?? []) {
+    if (!SCRAPERS.some(s => s.name === n)) console.warn(`[runner] unknown scraper "${n}" — not in SCRAPERS, ignored`);
+  }
 
   for (const scraper of targets) {
     if (scraper.envKey && !process.env[scraper.envKey]) {
@@ -104,6 +152,7 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
     const marketSlugs = (scraper.markets ?? [DEFAULT_MARKET_SLUG])
       .filter(m => !market || m === market);
 
+    try {
     for (const marketSlug of marketSlugs) {
       // Keeps every existing NYC scrape_runs.source_name value unchanged (no
       // schema migration, no dashboard breakage) — only Detroit runs get a
@@ -118,7 +167,7 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
       if (scraper.venueOnly) {
         let venues;
         try {
-          venues = await scraper.fetchVenues(marketSlug);
+          venues = await withTimeout(scraper.fetchVenues(marketSlug), scraper.fetchTimeoutMs, `${label} fetch`);
         } catch (err) {
           console.error(`[${label}] failed: ${err.message}`);
           totals.errors++;
@@ -191,7 +240,11 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
 
       let rows;
       try {
-        rows = await scraper.fetchEvents(marketSlug);
+        rows = await withTimeout(
+          scraper.fetchEvents(marketSlug),
+          scraper.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
+          `${label} fetch`,
+        );
       } catch (err) {
         console.error(`[${label}] failed: ${err.message}`);
         totals.errors++;
@@ -207,6 +260,7 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
 
       const summary = { inserted: 0, skipped: 0, errors: 0 };
       let audienceExcluded = 0;
+      let canceledRemoved = 0;
 
       for (const row of rows) {
         row.market = marketSlug;
@@ -215,10 +269,26 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
           summary.skipped++;
           continue;
         }
+        // Naive local timestamps → explicit UTC before anything compares
+        // times (the already-over check below, canceled-twin matching) —
+        // see normalizeEventTimes in scrapers/utils.js.
+        normalizeEventTimes(row, getMarket(marketSlug)?.timezone);
         // Kids/senior/family-only events are dropped entirely, never inserted.
         if (isExcludedAudience(row.title, row.description)) {
           summary.skipped++;
           audienceExcluded++;
+          continue;
+        }
+        // Canceled listings are never inserted, and since NYC Parks
+        // republishes a canceled event under a new URL, the original
+        // still-live listing (and any stored canceled copy) is removed too —
+        // see db/canceled-events.js.
+        if (isCanceledEvent(row.title, row.source_url)) {
+          summary.skipped++;
+          canceledRemoved += await removeCanceledEvent(db, row).catch(err => {
+            console.debug(`  [${label}] canceled cleanup failed: ${err.message}`);
+            return 0;
+          });
           continue;
         }
         // Street segments, parking lots, veterans posts, playgrounds, and
@@ -262,13 +332,20 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
       }
 
       console.log(`[${label}] ✓ inserted=${summary.inserted} skipped=${summary.skipped}`
-        + (audienceExcluded ? ` (of which ${audienceExcluded} excluded — kids/senior/family-only)` : ''));
+        + (audienceExcluded ? ` (of which ${audienceExcluded} excluded — kids/senior/family-only)` : '')
+        + (canceledRemoved ? ` (${canceledRemoved} canceled/replaced events removed)` : ''));
       totals.inserted += summary.inserted;
       totals.skipped  += summary.skipped;
       totals.errors   += summary.errors;
       await logScrapeRunFinish(db, runId, {
         inserted: summary.inserted, skipped: summary.skipped, errorCount: summary.errors,
       });
+    }
+    } catch (err) {
+      // Backstop: anything unexpected in one scraper skips that scraper,
+      // never the rest of the run or the maintenance stages below.
+      console.error(`[${scraper.name}] aborted: ${err.message}`);
+      totals.errors++;
     }
   }
 
@@ -277,30 +354,30 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   // schedule regardless of whether scraping runs, but purge here too in
   // case pg_cron isn't enabled on this Supabase project.
   console.log('\n[runner] purging past events…');
-  const purgedCount = await purgePastEvents(db);
-  console.log(`[runner] purged ${purgedCount} past events`);
+  const purgedCount = await runStage('purgePastEvents', () => purgePastEvents(db));
+  if (purgedCount != null) console.log(`[runner] purged ${purgedCount} past events`);
 
   // Defensive, same rationale as purgePastEvents above — pg_cron also runs
   // this hourly, but this covers Supabase projects where it isn't enabled.
   // Must run after purgePastEvents so a venue's last event has already been
   // deleted before checking whether it's now orphaned.
   console.log('[runner] purging orphaned temporary venues…');
-  const orphanedCount = await purgeOrphanedTemporaryVenues(db);
-  console.log(`[runner] purged ${orphanedCount} orphaned temporary venues`);
+  const orphanedCount = await runStage('purgeOrphanedTemporaryVenues', () => purgeOrphanedTemporaryVenues(db));
+  if (orphanedCount != null) console.log(`[runner] purged ${orphanedCount} orphaned temporary venues`);
 
   // Geocode any venues the scrapers didn't supply coords for
   if (!skipGeocode && process.env.MAPBOX_TOKEN) {
     console.log('\n[geocoder] geocoding new venues without coordinates…');
-    const geo = await geocodePendingVenues();
-    console.log(`[geocoder] ${geo.resolved} resolved, ${geo.failed} failed`);
+    const geo = await runStage('geocodePendingVenues', () => geocodePendingVenues());
+    if (geo) console.log(`[geocoder] ${geo.resolved} resolved, ${geo.failed} failed`);
 
     console.log('\n[geocoder] backfilling neighborhoods for pre-geocoded venues…');
-    const nb = await backfillNeighborhoods();
-    console.log(`[geocoder] ${nb.resolved} neighborhoods resolved, ${nb.failed} failed`);
+    const nb = await runStage('backfillNeighborhoods', () => backfillNeighborhoods());
+    if (nb) console.log(`[geocoder] ${nb.resolved} neighborhoods resolved, ${nb.failed} failed`);
 
     console.log('\n[enrich] backfilling address details for geocoded venues…');
-    const addrResult = await backfillAddressDetails();
-    console.log(`[enrich] ${addrResult.resolved} resolved, ${addrResult.failed} failed`);
+    const addrResult = await runStage('backfillAddressDetails', () => backfillAddressDetails());
+    if (addrResult) console.log(`[enrich] ${addrResult.resolved} resolved, ${addrResult.failed} failed`);
   }
 
   // Outside the skipGeocode guard — this is pure website scraping, no

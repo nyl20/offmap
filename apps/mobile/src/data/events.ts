@@ -32,6 +32,8 @@ type SupabaseEventRow = {
   categories: string[] | null;
   sub_categories: string[] | null;
   is_featured: boolean | null;
+  organizer_id?: string | null;
+  going_count?: number | null;
   venues: { image_url: string | null } | null;
 };
 
@@ -162,6 +164,8 @@ export async function fetchEventById(id: string) {
         'is_free',
         'ticket_url',
         'organizer_name',
+        'organizer_id',
+        'going_count',
         'image_url',
         'can_display',
         'source_url',
@@ -207,12 +211,15 @@ function mapSupabaseEvent(row: SupabaseEventRow): OffmapEvent {
     imageUrl: row.image_url?.trim() || row.venues?.image_url?.trim() || undefined,
     imageIsVenuePhoto: !row.image_url?.trim() && Boolean(row.venues?.image_url?.trim()),
     sourceUrl,
-    sourceName: row.source_name?.trim() || undefined,
+    // Organizer-posted events carry source_name 'organizer'; show who posted it.
+    sourceName: (row.source_name === 'organizer' ? row.organizer_name : row.source_name)?.trim() || undefined,
     price: row.is_free ? 'Free' : row.price_text?.trim() || 'Details soon',
     tags: normalizeLabels(row.tags, row.sub_categories?.[0]).slice(0, 6),
     categoryLabels,
     createdAt: row.source_fetched_at ?? row.source_updated_at ?? startTime,
     isFeatured: Boolean(row.is_featured),
+    organizerId: row.organizer_id ?? undefined,
+    goingCount: row.going_count ?? 0,
   };
 }
 

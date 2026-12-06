@@ -249,6 +249,102 @@ export function isExcludedAudience(title, description) {
   return EXCLUDED_AUDIENCE_PATTERNS.some(pattern => text.includes(pattern));
 }
 
+// ── Event times ──────────────────────────────────────────────────────────
+// Several sources hand us local wall-clock times with no UTC offset —
+// Resident Advisor's GraphQL ("2026-12-19T21:00:00.000"), NYC Open Data, and
+// scrapers that build `${dateStr}T20:00:00` (donyc, timeout, reddit, bbg,
+// untappedcities). insert_event's p_start_time is timestamptz, and Postgres
+// reads an offset-less string in the *session* time zone, which is UTC on
+// Supabase — so a 9pm Detroit club night was stored as 21:00Z and shown in
+// the app (format.ts renders in America/New_York) as 4pm. Same problem in
+// runner.js's already-over check, where Node reads it in the machine's zone.
+//
+// Fix at the one chokepoint every event passes through: interpret a naive
+// timestamp as wall-clock time in the event's own time zone (row.timezone,
+// else the market's) and convert it to an explicit UTC ISO string.
+// Strings that already carry Z/±hh:mm, and date-only strings, are left alone.
+//
+// One deliberate exception: a naive 00:00:00 start paired with a naive
+// 23:59 end is the "date only, no specific time" convention (Eventbrite's
+// date-only listings — see isAllDay() in packages/shared/src/format.ts,
+// which detects exactly 00:00Z → 23:59Z). Converting those would break the
+// "All day" label, so that pair is passed through unchanged.
+const NAIVE_DATETIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?$/;
+
+function tzOffsetMs(utcMs, timeZone) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(utcMs)).map(p => [p.type, p.value]));
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return asUtc - Math.floor(utcMs / 1000) * 1000;
+}
+
+// Wall-clock fields in `timeZone` → UTC ISO. Two-pass so a time near a DST
+// transition uses the offset in effect at the resulting instant.
+function wallClockToUtcIso(m, timeZone) {
+  const [, y, mo, d, h, mi, s = '0', frac = '0'] = m;
+  const ms = Math.round(Number(`0.${frac}`) * 1000);
+  const guess = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s, ms);
+  let utc = guess - tzOffsetMs(guess, timeZone);
+  utc = guess - tzOffsetMs(utc, timeZone);
+  return new Date(utc).toISOString();
+}
+
+export function isNaiveDateTime(value) {
+  return typeof value === 'string' && NAIVE_DATETIME.test(value.trim());
+}
+
+/** Naive local timestamp → UTC ISO in `timeZone`; anything else returned unchanged. */
+export function toUtcIso(value, timeZone) {
+  if (!timeZone || typeof value !== 'string') return value;
+  const m = NAIVE_DATETIME.exec(value.trim());
+  return m ? wallClockToUtcIso(m, timeZone) : value;
+}
+
+const isNaiveMidnight = v => isNaiveDateTime(v) && /[T ]00:00(:00(\.0+)?)?$/.test(v.trim());
+const isNaiveEndOfDay = v => isNaiveDateTime(v) && /[T ]23:59(:\d{2}(\.\d+)?)?$/.test(v.trim());
+
+/**
+ * Normalizes row.start_time / row.end_time in place (see block comment
+ * above). Idempotent — safe to call from both runner.js and insertEvent().
+ */
+export function normalizeEventTimes(row, fallbackTimeZone) {
+  const tz = row.timezone ?? fallbackTimeZone;
+  if (!tz) return row;
+  if (isNaiveMidnight(row.start_time) && isNaiveEndOfDay(row.end_time)) return row; // all-day sentinel
+  row.start_time = toUtcIso(row.start_time, tz);
+  if (row.end_time) row.end_time = toUtcIso(row.end_time, tz);
+  return row;
+}
+
+// Canceled listings. NYC Parks doesn't remove a canceled event — it
+// republishes it with "CANCELED: " prefixed to the title and a NEW url slug
+// (/events/2026/12/03/canceled-dance-fitness-thursdays), so the canceled
+// copy would otherwise be inserted as a brand-new event. Anchored to the
+// start/end of the title (or the start of the URL slug) so an event merely
+// *named* with the word mid-title isn't dropped.
+// Prefix requires a delimiter after the word ("CANCELED: …", "[Cancelled] …")
+// so a show titled "Cancelled Plans Comedy Night" survives.
+const CANCELED_TITLE_PREFIX = /^\s*(?:[[(]\s*cancel+ed\s*[)\]]|cancel+ed\s*[:\-–—!|])/i;
+const CANCELED_TITLE_SUFFIX = /(?:^|\s)(?:-|–|—|\(|\[)\s*cancel+ed\s*[)\]]?\s*$/i;
+const CANCELED_URL_SLUG     = /\/cancel+ed-[^/]*\/?(?:[?#].*)?$/i;
+
+export function isCanceledEvent(title, sourceUrl) {
+  return CANCELED_TITLE_PREFIX.test(title ?? '')
+      || CANCELED_TITLE_SUFFIX.test(title ?? '')
+      || CANCELED_URL_SLUG.test(sourceUrl ?? '');
+}
+
+// "CANCELED: Zumba" → "Zumba", "Zumba (Cancelled)" → "Zumba" — used to find
+// the original, still-live listing a canceled copy replaces.
+export function stripCanceledMarker(title) {
+  return String(title ?? '')
+    .replace(/^\s*[[(]?\s*cancel+ed\s*[)\]]?\s*[:\-–—]?\s*/i, '')
+    .replace(CANCELED_TITLE_SUFFIX, '')
+    .trim();
+}
+
 // Structural venue-name patterns for things that aren't a destination a
 // visitor would seek out — a street segment, a parking lot, a veterans
 // post, a generic park facility, or a placeholder — as opposed to a real

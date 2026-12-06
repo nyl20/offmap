@@ -67,11 +67,73 @@ const TOP_FLIP_THRESHOLD = 320;
 const CLOSE_GRACE_MS = 180;
 
 type VenueProperties = { id: number; name: string };
-type EventPinProperties = { eventId: number };
+type EventPinProperties = { eventId: number; pinKey?: string };
+
+/** An organizer's custom marker (emoji or logo on their page color). `key`
+ * is the map image id; one per organizer. */
+export type EventPinStyle = { key: string; kind: 'emoji' | 'logo'; emoji: string | null; logoUrl: string | null; color: string };
 
 /** A one-off event's location — never a standalone place, only ever shown
- * as the event's own pin on the map while it's upcoming. */
-export type EventPin = { eventId: number; venueId: number; lat: number; lng: number; title: string };
+ * as the event's own pin on the map while it's upcoming. Organizer events
+ * with a custom pin also use this, even at permanent venues. */
+export type EventPin = { eventId: number; venueId: number; lat: number; lng: number; title: string; pin?: EventPinStyle };
+
+// Custom organizer pins are canvas-drawn bitmaps registered with the map on
+// demand (styleimagemissing), since symbol text can't render color emoji
+// and logos are remote images.
+const PIN_CSS_PX = 34;
+const PIN_RATIO = 2;
+
+function renderPin(style: EventPinStyle, logo?: HTMLImageElement): ImageData {
+  const size = PIN_CSS_PX * PIN_RATIO;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const c = size / 2;
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 2;
+  ctx.beginPath();
+  ctx.arc(c, c, c - 6, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.beginPath();
+  ctx.arc(c, c, c - 11, 0, Math.PI * 2);
+  ctx.fillStyle = style.color;
+  ctx.fill();
+  if (logo) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(c, c, c - 11, 0, Math.PI * 2);
+    ctx.clip();
+    const scale = Math.max((size - 22) / logo.width, (size - 22) / logo.height);
+    const w = logo.width * scale;
+    const h = logo.height * scale;
+    ctx.drawImage(logo, c - w / 2, c - h / 2, w, h);
+    ctx.restore();
+  } else if (style.emoji) {
+    ctx.font = `${Math.round(size * 0.42)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(style.emoji, c, c + size * 0.03);
+  }
+  return ctx.getImageData(0, 0, size, size);
+}
+
+function addPinImage(map: mapboxgl.Map, style: EventPinStyle) {
+  if (map.hasImage(style.key)) return;
+  map.addImage(style.key, renderPin(style), { pixelRatio: PIN_RATIO });
+  if (style.kind === 'logo' && style.logoUrl) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (map.hasImage(style.key)) map.updateImage(style.key, renderPin(style, img));
+    };
+    img.src = style.logoUrl;
+  }
+}
 
 // Mapbox paint properties are canvas-rendered, not CSS — they can't read
 // --icon-line, so the theme's colors are duplicated here and kept in sync
@@ -112,7 +174,7 @@ function toEventFeatureCollection(pins: EventPin[]): FeatureCollection<Point, Ev
     features: pins.map((p) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
-      properties: { eventId: p.eventId },
+      properties: p.pin ? { eventId: p.eventId, pinKey: p.pin.key } : { eventId: p.eventId },
     })),
   };
 }
@@ -214,6 +276,7 @@ export function MapView({
   const venuesRef = useRef(venues);
   const venuesByIdRef = useRef<Map<number, VenueRow>>(new Map());
   const eventPinsRef = useRef(eventPins);
+  const pinStylesRef = useRef<Map<string, EventPinStyle>>(new Map());
   const [failed, setFailed] = useState(false);
 
   const [hoverPreview, setHoverPreview] = useState<{
@@ -313,6 +376,7 @@ export function MapView({
 
   useEffect(() => {
     eventPinsRef.current = eventPins;
+    for (const p of eventPins) if (p.pin) pinStylesRef.current.set(p.pin.key, p.pin);
   }, [eventPins]);
 
   // Dismiss the preview card on a click outside of it — deliberately not
@@ -475,6 +539,7 @@ export function MapView({
         id: 'event-point-shadow',
         type: 'circle',
         source: EVENT_SOURCE_ID,
+        filter: ['!', ['has', 'pinKey']],
         paint: {
           'circle-color': '#000000',
           'circle-opacity': 0.25,
@@ -487,6 +552,7 @@ export function MapView({
         id: 'event-point',
         type: 'circle',
         source: EVENT_SOURCE_ID,
+        filter: ['!', ['has', 'pinKey']],
         paint: {
           'circle-color': mapColors.eventPinColor,
           'circle-opacity': 0.9,
@@ -496,13 +562,32 @@ export function MapView({
         },
       });
 
-      map.on('click', 'event-point', (e) => {
-        if (isMapInteractionSuspended()) return;
-        const eventId = e.features?.[0]?.properties?.eventId;
-        if (eventId == null) return;
-        setHoverPreview(null);
-        onEventPinClick(eventId);
+      // Organizer custom pins (emoji / logo), drawn above everything else.
+      map.on('styleimagemissing', (e: { id: string }) => {
+        const style = pinStylesRef.current.get(e.id);
+        if (style) addPinImage(map, style);
       });
+      map.addLayer({
+        id: 'event-custom-pin',
+        type: 'symbol',
+        source: EVENT_SOURCE_ID,
+        filter: ['has', 'pinKey'],
+        layout: {
+          'icon-image': ['get', 'pinKey'],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+      });
+
+      for (const layer of ['event-point', 'event-custom-pin']) {
+        map.on('click', layer, (e) => {
+          if (isMapInteractionSuspended()) return;
+          const eventId = e.features?.[0]?.properties?.eventId;
+          if (eventId == null) return;
+          setHoverPreview(null);
+          onEventPinClick(eventId);
+        });
+      }
 
       // The freehand draw tool's live stroke / settled shape. Always holds
       // zero features, one LineString (mid-stroke), or one Polygon (settled)
@@ -707,7 +792,7 @@ export function MapView({
         scheduleClose();
       });
 
-      for (const layer of ['clusters', 'unclustered-point', 'event-point', 'route-line-alt']) {
+      for (const layer of ['clusters', 'unclustered-point', 'event-point', 'event-custom-pin', 'route-line-alt']) {
         // Unguarded, these fight the draw tool's cursor: crossing a pin
         // mid-stroke would flip it to 'pointer' on enter and '' on leave,
         // stomping the paintbrush cursor set in handleStartDraw below.

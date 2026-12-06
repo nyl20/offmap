@@ -15,7 +15,7 @@ export default async function SuggestPage() {
       <div className={styles.hero}>
         <h1 className={styles.heroTitle}>Know about an event? Put it on the map!</h1>
         <p className={styles.heroSubtitle}>
-          Share a lead, flyer, link, or rumor so someone nearby can check it out.
+          Share a lead, flyer, or link so someone nearby can check it out.
         </p>
       </div>
       <SuggestExperience />

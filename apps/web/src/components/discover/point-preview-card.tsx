@@ -5,7 +5,7 @@ import type { CSSProperties } from 'react';
 import { ArrowsClockwiseIcon, ClockIcon, GlobeIcon, MapPinIcon, PhoneIcon, XIcon } from '@phosphor-icons/react/ssr';
 
 import type { VenueRow } from '@offmap/db';
-import { formatVenueHours, getCurrentWeekdayLabel, primaryCategory } from '@offmap/shared';
+import { formatVenueHours, getCurrentWeekdayLabel, primaryCategory, venuePrimaryCategory } from '@offmap/shared';
 
 import { CategoryIcon } from '@/lib/icons';
 import { Pill } from '@/components/ui/pill';
@@ -24,7 +24,7 @@ export function PointPreviewCard({ venue, onDismiss, onOpen }: PointPreviewCardP
   const [imageFailed, setImageFailed] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
-  const category = primaryCategory(venue.categories);
+  const category = venuePrimaryCategory(venue);
   const accent = category?.accent ?? 'lavender';
   const showImage = venue.image_url && !imageFailed;
   const hours = formatVenueHours(venue.venue_opening_hours);

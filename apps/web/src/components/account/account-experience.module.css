@@ -10,6 +10,24 @@
   border: 1px solid var(--color-border);
 }
 
+.drawerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.drawerBody .section {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+}
+
+.drawerBody .dangerZone {
+  border-color: color-mix(in srgb, var(--color-coral) 40%, transparent);
+  background: color-mix(in srgb, var(--color-coral) 6%, var(--color-bg-elevated));
+}
+
 .section {
   display: flex;
   flex-direction: column;
@@ -95,5 +113,83 @@
 
 .dangerButton:disabled {
   opacity: 0.6;
+  cursor: default;
+}
+
+/* ---------- appearance (theme) toggle ---------- */
+
+.themeToggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.themeOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-sheet);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.themeOption:hover {
+  color: var(--color-text);
+}
+
+.themeOptionActive {
+  border-color: var(--color-mint);
+  box-shadow: 0 0 0 3px var(--color-mint-soft);
+  color: var(--color-text);
+}
+
+/* Each swatch previews its own theme's colors regardless of the active one,
+   so these are raw values from globals.css's two palettes on purpose. */
+.themeSwatch {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.themeSwatch svg {
+  color: inherit;
+}
+
+.swatchDark {
+  background: linear-gradient(135deg, #4b2c33, #25150a);
+  color: #9aa8e8;
+}
+
+.swatchLight {
+  background: linear-gradient(135deg, #fffdf6, #c6cca7);
+  color: #b0802a;
+}
+
+.primaryButton {
+  align-self: flex-start;
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: var(--color-mint);
+  color: #fffdf6;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.primaryButton:disabled {
+  opacity: 0.5;
   cursor: default;
 }

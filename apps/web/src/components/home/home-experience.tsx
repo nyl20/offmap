@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/ssr';
 
-import { getUpcomingEvents, getVenues } from '@offmap/db';
+import { getExhibitionsOnView, getUpcomingEvents, getVenues } from '@offmap/db';
 import type { VenueRow } from '@offmap/db';
 import { DEFAULT_MARKET_SLUG, getCategoryMeta, toOffmapEvent, type OffmapCategory, type OffmapEvent } from '@offmap/shared';
 
+import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { getBrowserSupabase } from '@/lib/supabase/client';
 import { useMarket } from '@/lib/market-context';
 import { CardRail } from '@/components/ui/card-rail';
@@ -16,7 +17,8 @@ import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { CategoryChips } from './category-chips';
 import { CategoryDrilldown } from './category-drilldown';
 import { EventCard } from './event-card';
-import { fetchSections, type Section } from './fetch-sections';
+import { fetchSections, ON_VIEW_CATEGORY, PREVIEW_LIMIT, type Section } from './fetch-sections';
+import { MoreCard } from './more-card';
 import { PlaceCard } from './place-card';
 import { SearchBar } from './search-bar';
 import styles from './home-experience.module.css';
@@ -30,6 +32,8 @@ const KIND_ITEMS = [
 ];
 
 const DRILLDOWN_LIMIT = 60;
+
+const getSectionCategoryId = (section: Section) => section.category.id;
 const SEARCH_LIMIT = 24;
 
 export function HomeExperience({ sections: initialSections }: { sections: Section[] }) {
@@ -37,7 +41,10 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
   // Seeded from the SSR'd default-market sections (page.tsx), then
   // re-fetched client-side whenever the switcher picks a different market —
   // mirrors discover-experience.tsx's same pattern for venues.
-  const [sections, setSections] = useState(initialSections);
+  const [unsortedSections, setSections] = useState(initialSections);
+  // Fetched (and SSR'd) in canonical order; the signed-in user's ranking
+  // from sign-up / account settings decides the order they're shown in.
+  const sections = useSortedByCategoryOrder(unsortedSections, getSectionCategoryId);
   const isFirstMarketRenderRef = useRef(true);
   useEffect(() => {
     if (isFirstMarketRenderRef.current) {
@@ -101,17 +108,28 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
     setDrilldownLoading(true);
     try {
       const supabase = getBrowserSupabase();
-      const [eventRows, places] = await Promise.all([
+      const [eventRows, onViewRows, places] = await Promise.all([
         getUpcomingEvents(supabase, { category: id, limit: DRILLDOWN_LIMIT, market }),
+        // Exhibitions already open lead the museums drilldown — see
+        // fetch-sections.ts ON_VIEW_CATEGORY.
+        id === ON_VIEW_CATEGORY ? getExhibitionsOnView(supabase, { market, limit: DRILLDOWN_LIMIT }) : Promise.resolve([]),
         getVenues(supabase, { category: id, onlyGeocoded: false, limit: DRILLDOWN_LIMIT, market }),
       ]);
-      setDrilldownData({ events: eventRows.map(toOffmapEvent), places });
+      setDrilldownData({ events: [...onViewRows, ...eventRows].map(toOffmapEvent), places });
     } catch (err) {
       console.error('category fetch failed', err);
       setDrilldownData({ events: [], places: [] });
     } finally {
       setDrilldownLoading(false);
     }
+  }
+
+  // A rail's "More" tile opens the same drilldown as the category circles,
+  // but it's tapped from further down the page — scroll up so the drilldown
+  // isn't opened mid-scroll.
+  function handleMore(id: OffmapCategory) {
+    window.scrollTo({ top: 0 });
+    void handleSelectCategory(id);
   }
 
   const isSearchMode = searchTerm.trim().length > 0;
@@ -150,8 +168,9 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
           <CategoryChips categories={sections.map((s) => s.category)} activeId={null} onSelect={handleSelectCategory} />
           {sections.map((section) => {
             const showEvents = kindFilter !== 'places' && section.events.length > 0;
+            const showOnView = kindFilter !== 'places' && section.onView.length > 0;
             const showPlaces = kindFilter !== 'events' && section.places.length > 0;
-            if (!showEvents && !showPlaces) return null;
+            if (!showEvents && !showOnView && !showPlaces) return null;
             return (
               <div key={section.category.id}>
                 {showEvents ? (
@@ -159,6 +178,19 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
                     {section.events.map((event) => (
                       <EventCard key={event.id} event={event} />
                     ))}
+                    {section.events.length >= PREVIEW_LIMIT ? (
+                      <MoreCard label={section.category.label} onClick={() => handleMore(section.category.id)} />
+                    ) : null}
+                  </CardRail>
+                ) : null}
+                {showOnView ? (
+                  <CardRail title="On view now">
+                    {section.onView.map((event) => (
+                      <EventCard key={event.id} event={event} />
+                    ))}
+                    {section.onView.length >= PREVIEW_LIMIT ? (
+                      <MoreCard label={section.category.label} onClick={() => handleMore(section.category.id)} />
+                    ) : null}
                   </CardRail>
                 ) : null}
                 {showPlaces ? (
@@ -166,6 +198,9 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
                     {section.places.map((venue) => (
                       <PlaceCard key={venue.id} venue={venue} />
                     ))}
+                    {section.places.length >= PREVIEW_LIMIT ? (
+                      <MoreCard label={section.category.label} onClick={() => handleMore(section.category.id)} />
+                    ) : null}
                   </CardRail>
                 ) : null}
               </div>

@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { MapPinIcon } from '@phosphor-icons/react/ssr';
 
 import type { VenueRow } from '@offmap/db';
-import { primaryCategory, resolveDisplayImageUrl } from '@offmap/shared';
+import { resolveDisplayImageUrl, venuePrimaryCategory } from '@offmap/shared';
 
 import { CategoryIcon } from '@/lib/icons';
 import { BeenButton } from '@/components/ui/been-button';
@@ -19,7 +19,7 @@ type PlaceCardProps = {
 };
 
 export function PlaceCard({ venue, onFavoriteChange }: PlaceCardProps) {
-  const category = primaryCategory(venue.categories);
+  const category = venuePrimaryCategory(venue);
   const accent = category?.accent ?? 'lavender';
   const [imageFailed, setImageFailed] = useState(false);
   // Falls back to a community-uploaded photo (packages/db's

@@ -19,7 +19,7 @@ const QUERY = `
     eventListings(filters: $filters, pageSize: $pageSize, page: $page) {
       data {
         event {
-          id title date startTime endTime cost contentUrl minimumAge
+          id title date startTime endTime cost contentUrl minimumAge content
           venue {
             name address area { name }
             location { latitude longitude }
@@ -35,6 +35,17 @@ const QUERY = `
     }
   }
 `;
+
+// A start at 21:00 or later (or in the small hours) local time is a club
+// night rather than an afternoon/day party — RA lists both. RA's startTime
+// is local wall-clock time with no offset ("2026-12-19T21:00:00.000"), so
+// the hour is read straight off the string rather than via Date parsing.
+function isLateNightStart(startIso) {
+  const m = /T(\d{2}):/.exec(startIso ?? '');
+  if (!m) return false;
+  const hour = Number(m[1]);
+  return hour >= 21 || hour < 5;
+}
 
 function normalizeEvent(e, marketSlug, marketConfig) {
   if (!e?.title || !e?.date) return null;
@@ -52,10 +63,16 @@ function normalizeEvent(e, marketSlug, marketConfig) {
   const startTime = e.startTime ?? e.date;
   const endTime   = e.endTime   ?? null;
 
-  // Artists → tags; genres → category
+  // RA is an electronic-music listings site, so every event is Music. This
+  // used to be `genres[0] ?? 'Music'`, but genre names ("Techno", "House")
+  // aren't in classify.js's CATEGORY_ALIASES, and with description null
+  // nothing else matched, so most RA events got no categories at all.
+  // Genres now go in tags (searchable, and first so they survive the slice).
   const artists  = (e.artists ?? []).map(a => a.name).filter(Boolean);
   const genres   = (e.genres  ?? []).map(g => g.name).filter(Boolean);
-  const category = genres[0] ?? 'Music'; // RA is primarily electronic/music events
+  const category = 'Music';
+  const nightlife = isLateNightStart(e.startTime);
+  const description = e.content?.trim() ? e.content.trim().slice(0, 2000) : null;
 
   // images[].filename is already a full CDN URL despite the field name
   const imageUrl = e.images?.find(i => i.type === 'FLYERFRONT')?.filename
@@ -89,8 +106,11 @@ function normalizeEvent(e, marketSlug, marketConfig) {
     end_time:      endTime,
     timezone:      marketConfig.timezone,
     category,
-    tags:          artists.slice(0, 10), // first 10 artists as tags
-    description:   null,
+    category_hints:    nightlife ? ['Nightlife'] : [],
+    sub_category_hint: nightlife ? 'Club Night' : null,
+    tags:          [...genres, ...artists].slice(0, 12),
+    description,
+    classify_skip_description: true, // see db/funnel.js classifyRow()
     price_text:    priceText,
     is_free:       isFree,
     age_restriction: e.minimumAge ? `${e.minimumAge}+` : null,

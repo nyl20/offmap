@@ -1,0 +1,264 @@
+.wrap {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-bg-sheet) 55%, transparent);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+}
+
+.tile {
+  --tone: var(--color-text);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 20px 12px 18px;
+  border: none;
+  border-left: 1px solid var(--color-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.tile:first-child {
+  border-left: none;
+}
+
+/* Accent underline that grows on hover — hints the tile is a shortcut. */
+.tile::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--tone);
+  transform: translateX(-50%);
+  transition: width 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.tile:hover,
+.tile:focus-visible {
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  outline: none;
+}
+
+.tile:hover::after,
+.tile:focus-visible::after {
+  width: 44%;
+}
+
+.tileIcon {
+  display: flex;
+  color: var(--tone);
+  opacity: 0.85;
+}
+
+.tileIcon svg {
+  color: inherit;
+}
+
+.value {
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--tone);
+  font-variant-numeric: tabular-nums;
+}
+
+.label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+}
+
+.toneBeen {
+  --tone: #b48ad6;
+}
+
+.toneSaved {
+  --tone: #ef8a73;
+}
+
+.toneShared {
+  --tone: var(--color-gold);
+}
+
+.toneNotices {
+  --tone: var(--color-lavender);
+}
+
+.toneSuggested {
+  --tone: #6fc3a4;
+}
+
+:global(:root[data-theme='light']) .toneBeen {
+  --tone: #7a3fa8;
+}
+
+:global(:root[data-theme='light']) .toneSaved {
+  --tone: #c24a30;
+}
+
+:global(:root[data-theme='light']) .toneShared {
+  --tone: #a8670d;
+}
+
+:global(:root[data-theme='light']) .toneNotices {
+  --tone: #1c4286;
+}
+
+:global(:root[data-theme='light']) .toneSuggested {
+  --tone: #2f6b55;
+}
+
+/* ---------- momentum row ---------- */
+
+.momentum {
+  display: grid;
+  grid-template-columns: minmax(240px, 1.1fr) 2fr;
+  gap: 14px;
+  align-items: center;
+}
+
+.level {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.levelHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.levelName {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.levelHint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.bar {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-bg-sheet) 70%, transparent);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-trail-1), var(--color-trail-2), var(--color-trail-3));
+  transition: width 0.8s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.levelRule {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+}
+
+.chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-bg-sheet) 55%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.chip strong {
+  color: var(--color-text);
+  font-weight: 800;
+}
+
+@media (max-width: 1040px) {
+  .value {
+    font-size: 32px;
+  }
+}
+
+@media (max-width: 900px) {
+  .momentum {
+    grid-template-columns: 1fr;
+  }
+
+  .chips {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 640px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tile:nth-child(odd) {
+    border-left: none;
+  }
+
+  .tile:nth-child(n + 3) {
+    border-top: 1px solid var(--color-border);
+  }
+
+  /* Five tiles in a 2-col grid: the last one spans the full row. */
+  .tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .value {
+    font-size: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barFill,
+  .tile::after {
+    transition: none;
+  }
+}

@@ -80,3 +80,40 @@
   padding: 4px 0;
   text-align: left;
 }
+
+.accountTypeHint {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--color-text-tertiary);
+}
+
+/* ---------- sign-up step 2: rank categories ---------- */
+
+.stepHead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stepEyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+.stepTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.stepFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

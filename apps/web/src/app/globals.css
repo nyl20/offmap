@@ -37,13 +37,31 @@
   --color-coral: #e2694f;
   --color-coral-soft: rgba(226, 105, 79, 0.18);
 
+  /* Homepage rail "More" tile (components/home/more-card) — translucent
+     brand purple here, green in light mode below. */
+  --color-more-card: rgba(147, 90, 191, 0.32);
+  --color-more-card-hover: rgba(147, 90, 191, 0.44);
+  --color-more-card-border: rgba(147, 90, 191, 0.5);
+
   /* Caption accent for boxed card/panel labels (DATE & TIME, VENUE &
      LOCATION, …) — kept distinct from --color-lavender (a category-accent
      token with no light-mode override of its own) so this gets a proper
      theme-aware swap instead of silently reusing a dark-only value. */
   --color-label-accent: #9aa8e8;
 
+  /* "Trail" accent — the profile page's decorative gradients (avatar ring,
+     explorer-level bar, Shared Pics legend). An old-map palette: inked blue
+     → moss → brass, deliberately NOT a purple→pink→orange sunset sweep.
+     Dark: lavender-family blue, soft sage, warm brass against brown/plum. */
+  --color-trail-1: #9aa8e8;
+  --color-trail-2: #8fb996;
+  --color-trail-3: #d4b26a;
+
   --font-sans: -apple-system, 'SF Pro Display', 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
+  /* Display serif used sparingly — only the Town Square (feedback board)
+     headings lean into an old-timey broadsheet feel; everything else stays
+     on --font-sans. System-installed faces only, no web font download. */
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -91,10 +109,20 @@
 
   --icon-line: #1c4286;
 
+  /* Trail accent for light mode: navy ink (--icon-line), brand moss green,
+     and ochre — same blue→green→gold story, deep enough to read on cream. */
+  --color-trail-1: #1c4286;
+  --color-trail-2: #437742;
+  --color-trail-3: #b0802a;
+
   --color-mint: #437742;
   --color-mint-soft: rgba(67, 119, 66, 0.18);
   --icon-fill-tint: rgba(67, 119, 66, 0.35);
   --color-on-fill: #fffdf6;
+
+  --color-more-card: rgba(67, 119, 66, 0.24);
+  --color-more-card-hover: rgba(67, 119, 66, 0.34);
+  --color-more-card-border: rgba(67, 119, 66, 0.45);
 }
 
 /* Phosphor icons default to currentColor; in light mode every icon's line

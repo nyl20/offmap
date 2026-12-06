@@ -1,0 +1,132 @@
+.mapShell {
+  position: relative;
+  height: 100%;
+  min-height: 420px;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+}
+
+.map {
+  position: absolute;
+  inset: 0;
+}
+
+.mapFallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 420px;
+  height: 100%;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+}
+
+/* ---------- markers ---------- */
+/* Pin colors are raw values on purpose (same precedent as map-view.tsx's
+   pinColor): they sit on the light streets basemap in both UI themes, so
+   they shouldn't swap with the app's light/dark tokens. */
+
+.pinWrap {
+  width: 34px;
+  height: 34px;
+}
+
+.pinWrap:hover {
+  z-index: 2;
+}
+
+.marker {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+  background-size: cover;
+  background-position: center;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.marker svg {
+  color: inherit;
+  pointer-events: none;
+}
+
+.markerBeen {
+  background-color: #935abf;
+}
+
+.markerSaved {
+  background-color: #e2694f;
+}
+
+.markerShared {
+  background-color: #392110;
+}
+
+.marker:hover,
+.markerHover {
+  transform: scale(1.12);
+}
+
+.markerActive {
+  transform: scale(1.28);
+  box-shadow:
+    0 0 0 4px rgba(255, 255, 255, 0.55),
+    0 0 0 10px rgba(147, 90, 191, 0.28),
+    0 10px 22px rgba(0, 0, 0, 0.4);
+}
+
+.markerDimmed {
+  opacity: 0.45;
+}
+
+.marker:focus-visible {
+  outline: 3px solid #935abf;
+  outline-offset: 2px;
+}
+
+/* ---------- legend ---------- */
+
+.legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 14px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--color-map-panel-bg);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--color-border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text);
+  pointer-events: none;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legendDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.legendPhoto {
+  background: linear-gradient(135deg, var(--color-trail-1), var(--color-trail-2) 55%, var(--color-trail-3));
+}

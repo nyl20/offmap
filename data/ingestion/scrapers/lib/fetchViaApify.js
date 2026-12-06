@@ -29,6 +29,28 @@ import { ApifyClient } from 'apify-client';
 
 const ACTOR_ID = 'apify/website-content-crawler';
 
+// The actor defaults to an 8 GB run, and the account's memory cap is 16 GB
+// across all concurrent runs — so a third parallel render was refused
+// outright ("By launching this job you will exceed the memory limit…"),
+// seen live when museum sources were dry-run 4 at a time. One page with
+// maxCrawlPages=1 needs far less: 4 GB per run, at most 3 at once (12 GB),
+// leaves headroom for the account's other actors (Instagram). Apify bills
+// memory × time, so the smaller run is also cheaper.
+const RUN_MEMORY_MB = 4096;
+const MAX_CONCURRENT_RUNS = 3;
+
+let active = 0;
+const waiting = [];
+async function acquireSlot() {
+  if (active < MAX_CONCURRENT_RUNS) { active++; return; }
+  await new Promise(resolve => waiting.push(resolve));
+  active++;
+}
+function releaseSlot() {
+  active--;
+  waiting.shift()?.();
+}
+
 /**
  * Fetches one URL's fully rendered HTML through Apify. Returns null (never
  * throws) on any failure — callers should treat that the same as an HTTP
@@ -39,6 +61,7 @@ export async function fetchRenderedHtml(url) {
   const client = new ApifyClient({ token: process.env.APIFY_TOKEN });
 
   let run;
+  await acquireSlot();
   try {
     run = await client.actor(ACTOR_ID).call({
       startUrls: [{ url }],
@@ -48,10 +71,12 @@ export async function fetchRenderedHtml(url) {
       htmlTransformer: 'none',
       saveHtmlAsFile: true,
       saveMarkdown: false,
-    });
+    }, { memory: RUN_MEMORY_MB });
   } catch (err) {
     console.warn(`[fetchViaApify] actor run failed for ${url}: ${err.message}`);
     return null;
+  } finally {
+    releaseSlot();
   }
 
   if (run.status !== 'SUCCEEDED') {

@@ -7,9 +7,10 @@
 // around, and keep it in sync if that migration ever changes.
 
 export const CATEGORY_IDS = [
+  'Visual Arts & Museums',
+  'Shopping',
   'Music',
   'Nightlife',
-  'Visual Arts & Museums',
   'Arts & Crafts',
   'Arts & Performance',
   'Outdoors & Nature',
@@ -17,7 +18,6 @@ export const CATEGORY_IDS = [
   'Talks & Education',
   'Wellness',
   'Fashion',
-  'Shopping',
 ] as const;
 
 export type OffmapCategory = (typeof CATEGORY_IDS)[number];
@@ -43,9 +43,10 @@ export type CategoryMeta = {
 // No "Food & Drink" entry, deliberately — eating/drinking alone isn't a
 // browsable category here; see scrapers/classify.js's doc comment.
 export const CATEGORIES: CategoryMeta[] = [
+  { id: 'Visual Arts & Museums', label: 'Visual Arts & Museums', shortLabel: 'Museums', accent: 'mint' },
+  { id: 'Shopping', label: 'Shopping', shortLabel: 'Shopping', accent: 'gold' },
   { id: 'Music', label: 'Music', shortLabel: 'Music', accent: 'mint' },
   { id: 'Nightlife', label: 'Nightlife', shortLabel: 'Nightlife', accent: 'coral' },
-  { id: 'Visual Arts & Museums', label: 'Visual Arts & Museums', shortLabel: 'Museums', accent: 'mint' },
   { id: 'Arts & Crafts', label: 'Arts & Crafts', shortLabel: 'Crafts', accent: 'gold' },
   { id: 'Arts & Performance', label: 'Arts & Performance', shortLabel: 'Performance', accent: 'coral' },
   { id: 'Outdoors & Nature', label: 'Outdoors & Nature', shortLabel: 'Outdoors', accent: 'lavender' },
@@ -53,13 +54,42 @@ export const CATEGORIES: CategoryMeta[] = [
   { id: 'Talks & Education', label: 'Talks & Education', shortLabel: 'Talks', accent: 'lavender' },
   { id: 'Wellness', label: 'Wellness', shortLabel: 'Wellness', accent: 'lavender' },
   { id: 'Fashion', label: 'Fashion', shortLabel: 'Fashion', accent: 'coral' },
-  { id: 'Shopping', label: 'Shopping', shortLabel: 'Shopping', accent: 'gold' },
 ];
 
 const CATEGORY_BY_ID = new Map(CATEGORIES.map((c) => [c.id, c]));
 
 export function getCategoryMeta(id: string): CategoryMeta | undefined {
   return CATEGORY_BY_ID.get(id as OffmapCategory);
+}
+
+export function isOffmapCategory(id: string): id is OffmapCategory {
+  return CATEGORY_BY_ID.has(id as OffmapCategory);
+}
+
+// Turns a stored per-user ranking (profiles.category_order) into a complete
+// order over all categories: the ranked ids first, in the user's order, then
+// every category they didn't rank (or that was added to the vocabulary
+// after they ranked) in canonical order. Unknown ids and duplicates are
+// dropped. null/empty means "no preference" — the canonical order.
+export function resolveCategoryOrder(ranked: readonly string[] | null | undefined): OffmapCategory[] {
+  const seen = new Set<OffmapCategory>();
+  for (const id of ranked ?? []) {
+    if (isOffmapCategory(id)) seen.add(id);
+  }
+  for (const id of CATEGORY_IDS) seen.add(id);
+  return [...seen];
+}
+
+// Sorts any list keyed by category (CategoryMeta[], home sections, …) by a
+// user's ranking. Stable, so items sharing a category keep their order.
+export function sortByCategoryOrder<T>(
+  items: readonly T[],
+  ranked: readonly string[] | null | undefined,
+  getId: (item: T) => string
+): T[] {
+  const rank = new Map<string, number>(resolveCategoryOrder(ranked).map((id, i) => [id, i]));
+  const last = rank.size;
+  return [...items].sort((a, b) => (rank.get(getId(a)) ?? last) - (rank.get(getId(b)) ?? last));
 }
 
 // Picks one category to represent a row that may carry several (an event
@@ -71,6 +101,20 @@ export function primaryCategory(categories: string[]): CategoryMeta | undefined 
     if (categories.includes(meta.id)) return meta;
   }
   return undefined;
+}
+
+// The category that represents a venue (chip, icon, card label). Prefers the
+// stored `primary_category` — set by a human or the reviewed LLM pass (see
+// supabase/migrations/20261202020000_add_venue_category_provenance.sql) —
+// over the canonical-order guess, which picks Visual Arts & Museums for any
+// boutique that ever hosted an exhibition. Falls back to primaryCategory()
+// for venues nobody has reviewed yet.
+export function venuePrimaryCategory(venue: {
+  primary_category?: string | null;
+  categories: string[];
+}): CategoryMeta | undefined {
+  return (venue.primary_category ? getCategoryMeta(venue.primary_category) : undefined)
+    ?? primaryCategory(venue.categories);
 }
 
 // `sub_categories` is intentionally freeform (unlike the controlled
@@ -111,6 +155,7 @@ export function deriveSubcategories(lists: string[][]): string[] {
 const SUBCATEGORY_CATEGORIES: Record<string, OffmapCategory[]> = {
   'Live Music': ['Music'],
   Festival: ['Music'],
+  'DJ Set': ['Music'],
   'Club Night': ['Nightlife'],
   'Bar Crawl': ['Nightlife'],
   Exhibit: ['Visual Arts & Museums'],
@@ -120,6 +165,8 @@ const SUBCATEGORY_CATEGORIES: Record<string, OffmapCategory[]> = {
   'Fiber Arts': ['Arts & Crafts'],
   'Paint & Sip': ['Arts & Crafts'],
   'Jewelry Making': ['Arts & Crafts'],
+  Drawing: ['Arts & Crafts'],
+  'Craft Workshop': ['Arts & Crafts'],
   Theater: ['Arts & Performance'],
   Comedy: ['Arts & Performance'],
   Drag: ['Arts & Performance'],

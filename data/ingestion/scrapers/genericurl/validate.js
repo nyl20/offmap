@@ -6,17 +6,22 @@
 
 import { countDateLikeSubstrings } from './extract/trimText.js';
 
-function withinPlausibleRange(d) {
-  const now = Date.now();
-  const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
-  const twoYearsOut  = now + 2 * 365 * 24 * 60 * 60 * 1000;
-  return d.getTime() >= sevenDaysAgo && d.getTime() <= twoYearsOut;
-}
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-function isPlausibleDate(value) {
-  if (!value) return false;
-  const d = new Date(value);
-  return !isNaN(d) && withinPlausibleRange(d);
+// Plausible = starts no more than two years out, and isn't over: its END
+// (end_time when given, else start_time) is no more than 7 days ago. The
+// lower bound used to apply to start_time alone, which rejected every
+// exhibition already on view — a show that opened in October and runs to
+// March has a start_time weeks in the past but is very much current.
+// One-off events (no end_time) are judged exactly as before.
+function isPlausibleDate(row) {
+  if (!row.start_time) return false;
+  const start = new Date(row.start_time);
+  if (isNaN(start)) return false;
+  const end = row.end_time ? new Date(row.end_time) : start;
+  if (isNaN(end) || end < start) return false;
+  const now = Date.now();
+  return start.getTime() <= now + 2 * 365 * DAY_MS && end.getTime() >= now - 7 * DAY_MS;
 }
 
 function hasLocationSignal(row) {
@@ -41,7 +46,11 @@ export function scoreExtraction(rows, { text, baseConfidence = 0.5 } = {}) {
 
   for (const row of rows ?? []) {
     if (!row?.title?.trim()) { reasonCodes.push('missing_title'); continue; }
-    if (!isPlausibleDate(row.start_time)) { reasonCodes.push('unparseable_or_implausible_date'); continue; }
+    if (!isPlausibleDate(row)) { reasonCodes.push('unparseable_or_implausible_date'); continue; }
+    // An exhibition is only placeable with a closing date (see
+    // exhibitionRows.js) — purge_past_events would otherwise drop it on
+    // its opening day.
+    if (row.event_kind === 'exhibition' && !row.end_time) { reasonCodes.push('missing_end_date'); continue; }
     if (!hasLocationSignal(row)) { reasonCodes.push('missing_location'); continue; }
     valid.push({ ...row, confidence_score: scoreRow(row, row.confidence_score ?? baseConfidence) });
   }

@@ -1,0 +1,39 @@
+.going {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.going:hover {
+  border-color: var(--color-mint);
+}
+
+.going:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+
+.active {
+  background: var(--color-mint-soft);
+  border-color: var(--color-mint);
+}
+
+.count {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-sheet);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

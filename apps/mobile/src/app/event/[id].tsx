@@ -1,7 +1,19 @@
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { isEventBeen, isEventSaved, markEventBeen, saveEvent, unmarkEventBeen, unsaveEvent } from '@offmap/db';
+import {
+  getOrganizerById,
+  isEventBeen,
+  isEventSaved,
+  markEventBeen,
+  markGoing,
+  saveEvent,
+  unmarkEventBeen,
+  unmarkGoing,
+  unsaveEvent,
+} from '@offmap/db';
+import { organizerSocialLinks } from '@offmap/shared';
 import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -15,6 +27,7 @@ import { fetchEventById } from '@/data/events';
 import { mockEvents } from '@/data/mock-events';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
+import { track } from '@/lib/tracking';
 
 export default function EventDetailScreen() {
   const router = useRouter();
@@ -68,6 +81,49 @@ export default function EventDetailScreen() {
     if (been) await unmarkEventBeen(supabase, user.id, eventId);
     else await markEventBeen(supabase, user.id, eventId);
     queryClient.setQueryData(['is-been', user.id, event.id], !been);
+  }
+
+  const numericId = Number(event.id);
+  const isReal = !mockEvent && Boolean(fetchedEvent);
+
+  useEffect(() => {
+    if (isReal) track(numericId, 'view');
+  }, [isReal, numericId]);
+
+  const { data: organizer = null } = useQuery({
+    queryKey: ['organizer', event.organizerId],
+    queryFn: () => (supabase && event.organizerId ? getOrganizerById(supabase, event.organizerId) : null),
+    enabled: Boolean(event.organizerId),
+  });
+
+  const { data: going = false } = useQuery({
+    queryKey: ['is-going', user?.id, event.id],
+    queryFn: async () => {
+      if (!supabase || !user) return false;
+      const { data } = await supabase
+        .from('event_going')
+        .select('event_id')
+        .eq('user_id', user.id)
+        .eq('event_id', numericId)
+        .maybeSingle();
+      return data != null;
+    },
+    enabled: Boolean(user) && isReal,
+  });
+  // Local +/-1 on top of the fetched going_count so the number reacts instantly.
+  const [goingDelta, setGoingDelta] = useState(0);
+  const goingCount = Math.max(0, (event.goingCount ?? 0) + goingDelta);
+
+  async function handleToggleGoing() {
+    if (!user) {
+      router.push('/sign-in');
+      return;
+    }
+    if (!supabase) return;
+    if (going) await unmarkGoing(supabase, user.id, numericId);
+    else await markGoing(supabase, user.id, numericId);
+    setGoingDelta((d) => d + (going ? -1 : 1));
+    queryClient.setQueryData(['is-going', user.id, event.id], !going);
   }
 
   if (!mockEvent && isLoading) {
@@ -138,6 +194,51 @@ export default function EventDetailScreen() {
             <Fact icon={{ ios: 'map', web: 'map' }} label="Location" value={event.venueName} />
           </View>
 
+          {isReal ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: going }}
+              onPress={handleToggleGoing}
+              style={[styles.goingButton, going && styles.goingButtonActive]}>
+              <SymbolView
+                name={{ ios: going ? 'checkmark.circle.fill' : 'hand.wave', web: going ? 'check_circle' : 'waving_hand' }}
+                size={17}
+                tintColor={Palette.paper}
+              />
+              <ThemedText style={styles.goingText}>
+                {going ? 'Going' : 'I’m going'}
+                {goingCount > 0 ? ` · ${goingCount}` : ''}
+              </ThemedText>
+            </Pressable>
+          ) : null}
+
+          {organizer ? (
+            <Section title="Presented by">
+              <ThemedText style={styles.organizerName}>
+                {organizer.display_name}
+                {organizer.verified ? ' ✓' : ''}
+              </ThemedText>
+              {organizer.bio ? <ThemedText style={styles.bodyText}>{organizer.bio}</ThemedText> : null}
+              <View style={styles.tagRow}>
+                {organizerSocialLinks(organizer).map((link) => (
+                  <Pressable
+                    key={link.id}
+                    accessibilityRole="link"
+                    accessibilityLabel={`${link.label}: ${link.display}`}
+                    onPress={() => {
+                      track(numericId, 'social_click');
+                      Linking.openURL(link.url);
+                    }}
+                    style={styles.tag}>
+                    <ThemedText style={styles.tagText}>
+                      {link.id === 'instagram' || link.id === 'tiktok' ? `${link.label} ${link.display}` : link.label}
+                    </ThemedText>
+                  </Pressable>
+                ))}
+              </View>
+            </Section>
+          ) : null}
+
           <Section title="Overview">
             <ThemedText style={styles.bodyText}>{event.description}</ThemedText>
             <View style={styles.tagRow}>
@@ -190,7 +291,10 @@ export default function EventDetailScreen() {
             {event.sourceUrl ? (
               <Pressable
                 accessibilityRole="link"
-                onPress={() => Linking.openURL(event.sourceUrl!)}
+                onPress={() => {
+                  if (isReal) track(numericId, 'link_click');
+                  Linking.openURL(event.sourceUrl!);
+                }}
                 style={styles.externalLink}>
                 <View style={styles.externalIcon}>
                   <SymbolView name={{ ios: 'safari', web: 'search' }} size={17} tintColor={Palette.paper} />
@@ -272,6 +376,30 @@ function formatEventTime(value: string) {
 }
 
 const styles = StyleSheet.create({
+  goingButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    marginBottom: 20,
+  },
+  goingButtonActive: {
+    backgroundColor: 'rgba(147, 90, 191, 0.35)',
+    borderColor: 'rgba(147, 90, 191, 0.8)',
+  },
+  goingText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  organizerName: {
+    fontSize: 17,
+    fontWeight: '800',
+    marginBottom: 6,
+  },
   container: {
     backgroundColor: Palette.deepNavy,
     flex: 1,

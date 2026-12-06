@@ -21,9 +21,9 @@ export default async function HomePage() {
     <main className="container">
       <PullChain />
       <div className={styles.hero}>
-        <h1 className={styles.heroTitle}>What&apos;s happening around the city</h1>
+        <h1 className={styles.heroTitle}>Off the map, in your city</h1>
         <p className={styles.heroSubtitle}>
-          Real events and permanent spots, pulled live — music, food, museums, wellness and more.
+          Niche exhibits and places around you — new art shows, unique museum exhibits, indie bookstores, artist debuts and more.
         </p>
       </div>
       <HomeExperience sections={sections} />

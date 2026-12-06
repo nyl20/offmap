@@ -9,11 +9,15 @@
 -- Not part of the regular pipeline. Run periodically (e.g. after checking
 -- scrape logs, or after running `node pipelines/onboard-source.js <url>`).
 
--- 1. Newly onboarded sources awaiting a decision:
-select id, url, platform, detection_tier, last_error, last_error_reason_code, created_at
-from event_sources
-where status = 'candidate'
-order by created_at desc;
+-- 1. Newly onboarded sources awaiting a decision (content_kind /
+--    min_recheck_hours need 20261203000000_add_exhibitions.sql; candidates
+--    from pipelines/discover-art-sources.js carry their venue):
+select s.id, s.url, s.content_kind, s.render_mode, s.venue_id, v.name as venue,
+       s.platform, s.detection_tier, s.last_error, s.last_error_reason_code, s.created_at
+from event_sources s
+left join venues v on v.id = s.venue_id
+where s.status = 'candidate'
+order by s.created_at desc;
 
 -- 2. Looks good — promote it so the nightly genericurl scraper starts
 --    checking it going forward:

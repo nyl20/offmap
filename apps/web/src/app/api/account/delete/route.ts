@@ -52,12 +52,29 @@ export async function POST() {
     { table: 'reviews', column: 'author_id' },
     { table: 'been_venues', column: 'user_id' },
     { table: 'been_events', column: 'user_id' },
+    // event_going has an AFTER DELETE trigger (recompute_going_count), same
+    // reason as the rows above.
+    { table: 'event_going', column: 'user_id' },
+    // organizer_follows' AFTER DELETE trigger recounts follower_count.
+    { table: 'organizer_follows', column: 'user_id' },
+    { table: 'organizer_follows', column: 'organizer_id' },
   ];
   for (const { table, column } of precleanTables) {
     const { error: precleanError } = await adminSupabase.from(table).delete().eq(column, userId);
     if (precleanError) {
       return NextResponse.json({ error: `Failed clearing ${table}: ${precleanError.message}` }, { status: 500 });
     }
+  }
+
+  // Events this user posted as an organizer go with the account. Scraped
+  // listings they merely claimed stay (organizer_id is set null by FK).
+  const { error: eventsError } = await adminSupabase
+    .from('events')
+    .delete()
+    .eq('organizer_id', userId)
+    .eq('source_name', 'organizer');
+  if (eventsError) {
+    return NextResponse.json({ error: `Failed clearing events: ${eventsError.message}` }, { status: 500 });
   }
 
   const { error } = await adminSupabase.auth.admin.deleteUser(userId);

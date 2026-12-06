@@ -1,0 +1,44 @@
+.wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent, var(--color-mint));
+  background: var(--accent, var(--color-mint));
+  color: #fffdf6;
+  font-family: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.md {
+  padding: 9px 18px;
+  font-size: 14px;
+}
+
+.sm {
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+
+.following {
+  background: transparent;
+  color: var(--color-text);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 2px;
+}
+
+.count {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}

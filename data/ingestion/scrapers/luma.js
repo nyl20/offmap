@@ -1,16 +1,46 @@
-import { load } from 'cheerio';
 import { getMarket, inBbox } from '../config/markets.js';
 
 export const name    = 'luma';
 export const envKey  = null;
-export const markets = ['nyc', 'metro-detroit']; // confirmed live: luma.com/detroit exists, same __NEXT_DATA__ shape
+export const markets = ['nyc', 'metro-detroit']; // both have a Luma discover place — see PLACE_IDS
 
 const BASE = 'https://lu.ma';
 
-// Luma's per-city explore page slug — not always the market slug itself (nyc
-// happens to match, detroit happens to match too, but keep them distinct
-// rather than assuming the two will always coincide).
-const CITY_SLUGS       = { nyc: 'nyc',            'metro-detroit': 'detroit' };
+// Luma's discover "place" ids (from api.lu.ma/discover/bootstrap-page) —
+// the same feed lu.ma/<city> renders, but paginated: the HTML page's
+// __NEXT_DATA__ only ever embedded the first 20 events (104 via the API for
+// NYC on 2026-12-01).
+const API              = 'https://api.lu.ma';
+const PLACE_IDS        = { nyc: 'discplace-Izx1rQVSh8njYpP', 'metro-detroit': 'discplace-nkE8zpyEW5OBLlE' };
+const MAX_PAGES        = 6;   // × 50 events
+const DETAIL_DELAY_MS  = 200; // between per-event /event/get calls
+const HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  'Accept': 'application/json',
+};
+
+// Luma's discover categories (api.lu.ma/discover/category/list-categories)
+// → ours. Not in the list feed — only on each event's /event/get, where 51
+// of 60 sampled NYC events had at least one. Same DIRECT/FALLBACK split as
+// eventbrite.js: FALLBACK only applies when classify.js's keyword RULES
+// found nothing more specific. Food & Drink and Family map to nothing (no
+// Food & Drink category in this app; family-only events are excluded at
+// ingestion anyway) but still become tags.
+const LUMA_DIRECT = {
+  'Wellness': ['Wellness'],
+  'Fitness':  ['Wellness'],
+  'Running':  ['Wellness'],
+};
+const LUMA_FALLBACK = {
+  'Arts & Culture': ['Community & Culture'],
+  'Games':          ['Community & Culture'],
+  'Books':          ['Talks & Education'],
+  'Tech':           ['Talks & Education'],
+  'AI':             ['Talks & Education'],
+  'Climate':        ['Talks & Education'],
+  'Crypto':         ['Talks & Education'],
+};
+
 const FALLBACK_CITY    = { nyc: 'New York City',  'metro-detroit': 'Detroit' };
 const FALLBACK_ADDRESS = { nyc: 'New York, NY',   'metro-detroit': 'Detroit, MI' };
 
@@ -26,7 +56,33 @@ function formatPrice(ticketInfo) {
 // `entry` is the sibling structure the /nyc feed returns per item: { event,
 // ticket_info, hosts, tags, ... } — ticket_info/hosts sit alongside event,
 // not inside it.
-function normalizeEvent(entry, marketSlug, marketConfig) {
+// description_mirror is a ProseMirror doc — flatten to plain text, one line
+// per block.
+function proseMirrorToText(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.text ?? '';
+  if (node.type === 'hard_break') return '\n';
+  const inner = (node.content ?? []).map(proseMirrorToText).join('');
+  return ['paragraph', 'heading', 'list_item', 'blockquote'].includes(node.type) ? `${inner}\n` : inner;
+}
+
+// Category/tag/description fields from an /event/get response. Exported
+// for one-off backfills of rows inserted before these fields existed.
+export function detailFields(details) {
+  const lumaCategories = (details?.categories ?? []).map(c => c?.name).filter(Boolean);
+  const description = proseMirrorToText(details?.description_mirror).replace(/\n{3,}/g, '\n\n').trim();
+  return {
+    category:      lumaCategories[0] ?? null,
+    tags:          lumaCategories,
+    category_hints:          [...new Set(lumaCategories.flatMap(c => LUMA_DIRECT[c] ?? []))],
+    fallback_category_hints: [...new Set(lumaCategories.flatMap(c => LUMA_FALLBACK[c] ?? []))],
+    // Real event description. host.bio_short (what this scraper used to
+    // read) describes the host, not the event.
+    description:   description ? description.slice(0, 2000) : null,
+  };
+}
+
+function normalizeEvent(entry, marketSlug, marketConfig, details = null) {
   const e = entry?.event ?? entry;
   if (!e?.name || !e?.start_at) return null;
 
@@ -51,6 +107,7 @@ function normalizeEvent(entry, marketSlug, marketConfig) {
   const ticketInfo = entry?.ticket_info ?? null;
   const host = entry?.hosts?.[0] ?? null;
 
+
   return {
     title:         e.name,
     external_id:   e.api_id ?? null,
@@ -64,9 +121,7 @@ function normalizeEvent(entry, marketSlug, marketConfig) {
     start_time:    start.toISOString(),
     end_time:      end ? end.toISOString() : null,
     timezone:      e.timezone ?? marketConfig.timezone,
-    category:      null,
-    tags:          entry?.tags ?? [],
-    description:   host?.bio_short ?? null,
+    ...detailFields(details),
     organizer_name: host?.name ?? null,
     price_text:    formatPrice(ticketInfo),
     is_free:       ticketInfo?.is_free ?? false,
@@ -81,31 +136,50 @@ function normalizeEvent(entry, marketSlug, marketConfig) {
   };
 }
 
+async function getJson(url) {
+  const res = await fetch(url, { headers: HEADERS });
+  if (!res.ok) throw new Error(`Luma HTTP ${res.status} for ${url}`);
+  return res.json();
+}
+
 export async function fetchEvents(marketSlug = 'nyc') {
-  const citySlug = CITY_SLUGS[marketSlug];
-  if (!citySlug) throw new Error(`luma: no city slug configured for market "${marketSlug}"`);
+  const placeId = PLACE_IDS[marketSlug];
+  if (!placeId) throw new Error(`luma: no discover place id configured for market "${marketSlug}"`);
   const marketConfig = getMarket(marketSlug);
 
-  const res = await fetch(`${BASE}/${citySlug}`, {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml',
-    },
-  });
-
-  if (!res.ok) throw new Error(`Luma HTTP ${res.status}`);
-
-  const $ = load(await res.text());
-  const nextDataEl = $('#__NEXT_DATA__');
-  if (!nextDataEl.length) throw new Error('Luma: __NEXT_DATA__ not found');
-
-  let data;
-  try { data = JSON.parse(nextDataEl.html()); } catch { throw new Error('Luma: failed to parse __NEXT_DATA__'); }
-
-  const events = data?.props?.pageProps?.initialData?.data?.events ?? [];
-  if (!events.length) {
-    console.warn(`[luma] 0 events in __NEXT_DATA__ for ${marketSlug} — page may have geo-defaulted`);
+  const entries = [];
+  let cursor = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const qs = new URLSearchParams({ discover_place_api_id: placeId, pagination_limit: '50' });
+    if (cursor) qs.set('pagination_cursor', cursor);
+    const data = await getJson(`${API}/discover/get-paginated-events?${qs}`);
+    entries.push(...(data?.entries ?? []));
+    if (!data?.has_more || !data?.next_cursor) break;
+    cursor = data.next_cursor;
   }
+  if (!entries.length) console.warn(`[luma] 0 events in discover feed for ${marketSlug}`);
 
-  return events.map(entry => normalizeEvent(entry, marketSlug, marketConfig)).filter(Boolean);
+  // Categories + real description live only on the per-event endpoint. A
+  // failed detail call keeps the event (just uncategorized) rather than
+  // dropping it.
+  const rows = [];
+  let categorized = 0;
+  for (const entry of entries) {
+    let details = null;
+    const apiId = entry?.event?.api_id;
+    if (apiId) {
+      try {
+        details = await getJson(`${API}/event/get?event_api_id=${encodeURIComponent(apiId)}`);
+      } catch (err) {
+        console.warn(`[luma] details for ${apiId} failed: ${err.message}`);
+      }
+      await new Promise(r => setTimeout(r, DETAIL_DELAY_MS));
+    }
+    const row = normalizeEvent(entry, marketSlug, marketConfig, details);
+    if (!row) continue;
+    if (row.tags.length) categorized++;
+    rows.push(row);
+  }
+  console.log(`[luma] ${marketSlug}: ${rows.length} events, ${categorized} with a Luma category`);
+  return rows;
 }

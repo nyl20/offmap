@@ -1,15 +1,17 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowSquareOutIcon, CalendarBlankIcon, MapPinIcon, TicketIcon } from '@phosphor-icons/react/ssr';
+import { ArrowSquareOutIcon, CalendarBlankIcon, MapPinIcon, SealCheckIcon, TicketIcon } from '@phosphor-icons/react/ssr';
 
-import { getEventById } from '@offmap/db';
+import { getEventById, getEventCohosts, getOrganizerById } from '@offmap/db';
 import {
   buildDirectionsUrl,
   formatEventDateTime,
   formatPrice,
   getEventCtaLabel,
   getPosterAspect,
+  ORGANIZER_SOURCE_NAME,
+  organizerSocialLinks,
   resolveDisplayImageUrl,
   toOffmapEvent,
 } from '@offmap/shared';
@@ -17,10 +19,14 @@ import {
 import { DetailHero } from '@/components/detail/detail-hero';
 import { DetailPanel } from '@/components/detail/detail-panel';
 import { FactCard } from '@/components/detail/fact-card';
+import { TrackEventView, TrackedLinkButton } from '@/components/detail/track-event';
+import { FollowButton } from '@/components/organizer/follow-button';
+import { MusicPlayer } from '@/components/organizer/music-player';
+import { SocialLinks } from '@/components/organizer/social-links';
 import { AddPhotoButton } from '@/components/reviews/add-photo-button';
 import { PhotoGallery } from '@/components/reviews/photo-gallery';
 import { ReviewsSection } from '@/components/reviews/reviews-section';
-import { LinkButton } from '@/components/ui/button';
+import { GoingButton } from '@/components/ui/going-button';
 import { Pill } from '@/components/ui/pill';
 import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
@@ -44,6 +50,15 @@ export default async function EventDetailPage({ params }: PageProps) {
   if (!row) notFound();
 
   const event = toOffmapEvent(row);
+  // RLS only returns approved organizers, so a suspended one simply drops
+  // back to the plain "Presented by" text line.
+  const [organizer, cohostRows] = event.organizerId
+    ? await Promise.all([
+        getOrganizerById(await getServerSupabase(), event.organizerId).catch(() => null),
+        getEventCohosts(await getServerSupabase(), event.id).catch(() => []),
+      ])
+    : [null, []];
+  const cohosts = cohostRows.filter((c) => c.status === 'accepted' && c.organizers).map((c) => c.organizers!);
   const accent = event.category?.accent ?? 'mint';
   const directionsUrl = buildDirectionsUrl(event.venue.address);
   const ctaLabel = getEventCtaLabel(event);
@@ -108,13 +123,40 @@ export default async function EventDetailPage({ params }: PageProps) {
 
           <h1 className={styles.title}>{event.title}</h1>
 
-          {event.organizerName ? <p className={styles.organizer}>Presented by {event.organizerName}</p> : null}
+          {organizer ? (
+            <div className={styles.organizerBlock}>
+              <p className={styles.organizer}>
+                Presented by{' '}
+                <Link href={`/organizer/${organizer.slug}`} className={styles.organizerLink}>
+                  {organizer.display_name}
+                </Link>
+                {organizer.verified ? (
+                  <SealCheckIcon weight="fill" size={15} className={styles.verified} aria-label="Verified organizer" />
+                ) : null}
+                {cohosts.map((c, i) => (
+                  <span key={c.id}>
+                    {i === 0 ? ' with ' : i === cohosts.length - 1 ? ' & ' : ', '}
+                    <Link href={`/organizer/${c.slug}`} className={styles.organizerLink}>
+                      {c.display_name}
+                    </Link>
+                  </span>
+                ))}
+              </p>
+              <div className={styles.organizerActions}>
+                <FollowButton organizerId={organizer.id} organizerName={organizer.display_name} size="sm" />
+                <SocialLinks links={organizerSocialLinks(organizer)} eventId={event.id} />
+              </div>
+              {organizer.organizer_type === 'musician_dj' ? <MusicPlayer organizer={organizer} compact /> : null}
+            </div>
+          ) : event.organizerName ? (
+            <p className={styles.organizer}>Presented by {event.organizerName}</p>
+          ) : null}
 
           <div className={styles.factGrid}>
             <FactCard
               accent={accent}
-              label="Date & time"
-              value={formatEventDateTime(event.startTime, event.endTime)}
+              label={event.kind === 'exhibition' ? 'On view' : 'Date & time'}
+              value={formatEventDateTime(event.startTime, event.endTime, event.kind)}
               icon={<CalendarBlankIcon weight="regular" size={15} />}
             />
             <FactCard
@@ -125,10 +167,22 @@ export default async function EventDetailPage({ params }: PageProps) {
             />
           </div>
 
-          <LinkButton href={event.websiteUrl} target="_blank" rel="noopener" variant="primary" block>
-            <TicketIcon weight="regular" size={14} />
-            {ctaLabel}
-          </LinkButton>
+          <div className={styles.ctaRow}>
+            <TrackedLinkButton
+              eventId={event.id}
+              kind="link_click"
+              href={event.websiteUrl}
+              target="_blank"
+              rel="noopener"
+              variant="primary"
+              block
+            >
+              <TicketIcon weight="regular" size={14} />
+              {ctaLabel}
+            </TrackedLinkButton>
+            <GoingButton eventId={event.id} initialCount={event.goingCount} />
+          </div>
+          <TrackEventView eventId={event.id} />
 
           {event.tags.length > 0 ? (
             <div className={styles.section}>
@@ -164,7 +218,9 @@ export default async function EventDetailPage({ params }: PageProps) {
               {event.venue.address}
               {event.venue.neighborhood ? <span>{event.venue.neighborhood}</span> : null}
             </p>
-            <LinkButton
+            <TrackedLinkButton
+              eventId={event.id}
+              kind="directions_click"
               href={directionsUrl}
               target="_blank"
               rel="noopener"
@@ -173,10 +229,10 @@ export default async function EventDetailPage({ params }: PageProps) {
               className={styles.directionsBtn}
             >
               Directions
-            </LinkButton>
+            </TrackedLinkButton>
           </DetailPanel>
 
-          {event.sourceName ? (
+          {event.sourceName && event.sourceName !== ORGANIZER_SOURCE_NAME ? (
             <p className={styles.sourceLine}>
               Listed via{' '}
               <a href={row.source_url} target="_blank" rel="noopener">

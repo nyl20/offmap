@@ -13,7 +13,49 @@ function isAllDay(startTime: string, endTime: string | null): boolean {
   return end.getUTCHours() === 23 && end.getUTCMinutes() >= 55;
 }
 
-export function formatEventDateTime(startTime: string, endTime: string | null): string {
+function formatShortDate(date: Date, now: Date): string {
+  const sameYear =
+    new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: NY_TIME_ZONE }).format(date) ===
+    new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: NY_TIME_ZONE }).format(now);
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+    timeZone: NY_TIME_ZONE,
+  }).format(date);
+}
+
+/** An exhibition that has opened and not yet closed. */
+export function isOnView(
+  event: { kind?: string | null; event_kind?: string | null; startTime?: string; start_time?: string; endTime?: string | null; end_time?: string | null },
+  now: Date = new Date()
+): boolean {
+  const kind = event.kind ?? event.event_kind;
+  const start = event.startTime ?? event.start_time;
+  const end = event.endTime ?? event.end_time;
+  if (kind !== 'exhibition' || !start || !end) return false;
+  return new Date(start) <= now && new Date(end) >= now;
+}
+
+// Exhibitions are dated by day, not by clock time (start = opening day at
+// local midnight, end = closing day at 23:59 — see
+// data/ingestion/scrapers/lib/exhibitions.js), so the event formatter's
+// "Wed, Sep 10 · 12:00 AM – 11:59 PM" would be meaningless. Instead:
+//   on view now  → "On view through Jan 23"
+//   opens later  → "Opens Jan 30 · through Mar 14"
+export function formatExhibitionDates(startTime: string, endTime: string | null, now: Date = new Date()): string {
+  const start = new Date(startTime);
+  const end = endTime ? new Date(endTime) : null;
+  if (start > now) {
+    const opens = `Opens ${formatShortDate(start, now)}`;
+    return end ? `${opens} · through ${formatShortDate(end, now)}` : opens;
+  }
+  return end ? `On view through ${formatShortDate(end, now)}` : 'On view';
+}
+
+export function formatEventDateTime(startTime: string, endTime: string | null, kind?: string | null): string {
+  if (kind === 'exhibition') return formatExhibitionDates(startTime, endTime);
+
   if (isAllDay(startTime, endTime)) {
     const start = new Date(startTime);
     const end = new Date(endTime as string);
@@ -84,7 +126,9 @@ export function splitVenueHoursRows(openingHours: string | null): string[] {
 // actually known about it, rather than the generic "Website" label every
 // event got before — "Buy Tickets" implies a real purchase flow, so it's
 // reserved for a genuine ticket_url on a paid event.
-export function getEventCtaLabel(event: { ticketUrl: string | null; isFree: boolean }): string {
+export function getEventCtaLabel(event: { ticketUrl: string | null; isFree: boolean; ctaLabel?: string | null }): string {
+  // Organizer-chosen label ("Get on the list") wins when set.
+  if (event.ctaLabel) return event.ctaLabel;
   if (event.ticketUrl && !event.isFree) return 'Buy Tickets';
   if (event.ticketUrl && event.isFree) return 'RSVP';
   return 'View Event';

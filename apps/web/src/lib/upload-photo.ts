@@ -217,3 +217,34 @@ export async function uploadFeedbackPhoto(
 
   return storagePath;
 }
+
+// Organizer avatar/banner ('organizer') and event flyer ('organizer-event')
+// images. Path is {folder}/{userId}/{userId}/{uuid}.ext — segment 3 is the
+// uploader, which is what the user-photos bucket's write policy checks. The
+// API route re-checks the organizer-event prefix before saving the path.
+export async function uploadOrganizerImage(
+  supabase: SupabaseClient,
+  file: File,
+  userId: string,
+  folder: 'organizer' | 'organizer-event',
+  maxWidthOrHeight = 1600
+): Promise<string> {
+  let sourceFile = file;
+  if (isHeic(file)) {
+    try {
+      sourceFile = await convertHeicToJpeg(file);
+    } catch {
+      throw new Error('Could not convert this HEIC photo — try a JPEG or PNG instead.');
+    }
+  }
+
+  const compressed = await imageCompression(sourceFile, { maxWidthOrHeight, maxSizeMB: 2, fileType: 'image/jpeg' });
+  const { width, height } = await readImageDimensions(compressed);
+  const prefilter = prefilterPhoto({ mimeType: compressed.type, sizeBytes: compressed.size, width, height });
+  if (!prefilter.ok) throw new Error(prefilter.reason);
+
+  const storagePath = `${folder}/${userId}/${userId}/${crypto.randomUUID()}.${extensionFor(compressed.type)}`;
+  const { error } = await supabase.storage.from(BUCKET).upload(storagePath, compressed, { contentType: compressed.type });
+  if (error) throw new Error(`Image upload failed: ${error.message}`);
+  return storagePath;
+}

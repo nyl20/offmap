@@ -7,3 +7,6 @@ data/*.db-shm
 data/*.db-wal
 data/instagram_state.json
 logs/*.log
+data/reclassify-cache.json
+data/reclassify-report-*.json
+logs/*.json

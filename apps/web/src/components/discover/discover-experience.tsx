@@ -5,16 +5,17 @@ import { useRouter } from 'next/navigation';
 import { MapPinIcon, MapTrifoldIcon } from '@phosphor-icons/react/ssr';
 
 import type { EventRow, EventWithVenueRow, VenueRow } from '@offmap/db';
-import { getEventsByVenueIds, getNearbyEvents, getUpcomingEvents, getVenues, getVenuesByIds } from '@offmap/db';
 import {
-  DEFAULT_MARKET_SLUG,
-  deriveSubcategoriesForCategory,
-  formatEventDateTime,
-  formatVenueHours,
-  getCurrentWeekdayLabel,
-  type OffmapCategory,
-} from '@offmap/shared';
+  getEventsByVenueIds,
+  getNearbyEvents,
+  getOrganizerMapPins,
+  getUpcomingEvents,
+  getVenues,
+  getVenuesByIds,
+} from '@offmap/db';
+import { DEFAULT_MARKET_SLUG, deriveSubcategoriesForCategory, formatEventDateTime, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
 
+import { publicPhotoUrl } from '@/lib/photo-url';
 import { getBrowserSupabase } from '@/lib/supabase/client';
 import { distanceToRouteMeters, haversineMeters, isPointInPolygon } from '@/lib/geo';
 import { CategoryIcon } from '@/lib/icons';
@@ -23,7 +24,7 @@ import { useMarket } from '@/lib/market-context';
 import { matchesTokens, tokenize } from '@/lib/text-search';
 
 import { MapFiltersOverlay, type DiscoverKindFilter } from './map-filters-overlay';
-import { MapView, type EventPin, type SpatialFilter } from './map-view';
+import { MapView, type EventPin, type EventPinStyle, type SpatialFilter } from './map-view';
 import { NearbyPanel, type NearbyPanelItem } from './nearby-panel';
 import styles from './discover-experience.module.css';
 
@@ -48,7 +49,7 @@ function buildPlaceItem(venue: VenueRow): NearbyPanelItem {
   return {
     id: `venue:${venue.id}`,
     href: `/venue/${venue.id}`,
-    icon: rowIcon(venue.categories[0]),
+    icon: rowIcon(venuePrimaryCategory(venue)?.id ?? venue.categories[0]),
     imageUrl: venue.image_url,
     title: venue.name,
     subtitle: `${venue.neighborhood ?? venue.address} · ${getCurrentWeekdayLabel()} · ${hours ?? 'Hours not listed'}`,
@@ -63,7 +64,7 @@ function buildEventItem(event: EventRow, venuesById: Map<number, VenueRow>): Nea
     icon: rowIcon(event.categories[0]),
     imageUrl: event.image_url,
     title: event.title,
-    subtitle: `${venue?.neighborhood ?? venue?.address ?? 'TBA'} · ${formatEventDateTime(event.start_time, event.end_time)}`,
+    subtitle: `${venue?.neighborhood ?? venue?.address ?? 'TBA'} · ${formatEventDateTime(event.start_time, event.end_time, event.event_kind)}`,
   };
 }
 
@@ -176,6 +177,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     };
   }, [market]);
 
+  const organizerPinStyles = useOrganizerPinStyles();
   const venuesById = useMemo(() => new Map(venues.map((v) => [v.id, v])), [venues]);
   const venueIds = useMemo(() => new Set(venues.map((v) => v.id)), [venues]);
   // nearbyEvents carries no venue data of its own (bare `setof events` RPC
@@ -450,20 +452,24 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   // venues map layer (SOURCE_ID), which is permanent-venues-only by
   // construction, so every focusEvents row's venue_id is already in
   // venueIds — it would always show as a place pin already, never here.
+  //
+  // Organizer events with a custom pin (emoji / logo) are the exception:
+  // they always get their own branded pin, even at a permanent venue.
   const eventPins: EventPin[] = useMemo(() => {
     if (kindFilter === 'places') return [];
     const pins: EventPin[] = [];
     const seen = new Set<number>();
     for (const event of nearbyEvents) {
       if (seen.has(event.id)) continue;
-      if (venueIds.has(event.venue_id)) continue; // already shown as a permanent place pin
+      const pin = event.organizer_id ? organizerPinStyles.get(event.organizer_id) : undefined;
+      if (!pin && venueIds.has(event.venue_id)) continue; // already shown as a permanent place pin
       const venue = allVenuesById.get(event.venue_id);
       if (!venue || venue.latitude == null || venue.longitude == null) continue;
       seen.add(event.id);
-      pins.push({ eventId: event.id, venueId: event.venue_id, lat: venue.latitude, lng: venue.longitude, title: event.title });
+      pins.push({ eventId: event.id, venueId: event.venue_id, lat: venue.latitude, lng: venue.longitude, title: event.title, pin });
     }
     return pins;
-  }, [kindFilter, nearbyEvents, venueIds, allVenuesById]);
+  }, [kindFilter, nearbyEvents, venueIds, allVenuesById, organizerPinStyles]);
 
   function handleEventPinClick(eventId: number) {
     router.push(`/event/${eventId}`);
@@ -504,4 +510,33 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       />
     </div>
   );
+}
+
+/** Organizers' custom map pins, keyed by organizer id (loaded once). */
+function useOrganizerPinStyles(): Map<string, EventPinStyle> {
+  const [styles, setStyles] = useState<Map<string, EventPinStyle>>(() => new Map());
+  useEffect(() => {
+    let cancelled = false;
+    getOrganizerMapPins(getBrowserSupabase()).then((rows) => {
+      if (cancelled) return;
+      const map = new Map<string, EventPinStyle>();
+      for (const r of rows) {
+        const logoUrl = publicPhotoUrl(r.avatar_path);
+        if (r.map_pin_style === 'emoji' && !r.map_pin_emoji) continue;
+        if (r.map_pin_style === 'logo' && !logoUrl) continue;
+        map.set(r.id, {
+          key: `org-pin-${r.id}`,
+          kind: r.map_pin_style === 'logo' ? 'logo' : 'emoji',
+          emoji: r.map_pin_emoji,
+          logoUrl,
+          color: r.accent_color ?? '#a874d8',
+        });
+      }
+      setStyles(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return styles;
 }

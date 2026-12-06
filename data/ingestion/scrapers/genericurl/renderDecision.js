@@ -6,12 +6,13 @@
 // this design before a real site proves it necessary would be exactly the
 // kind of "escalate just in case" this pipeline is built to avoid.
 //
-// needsHeadlessRender() is still fully implemented and wired into
-// pipeline.js — the decision logic exists and is tested against real HTML —
-// only the actual browser launch is stubbed, so hitting this path today
-// produces a clear, loud, non-crashing signal (reason code
-// render_unsupported) rather than either crashing the run or silently
-// guessing at data that was never fetched.
+// Museum sources later proved a render necessary, so renderHeadless() below
+// now renders through Apify (scrapers/lib/fetchViaApify.js) — still no
+// local Playwright dependency. Two ways in: a source stored with
+// render_mode='headless' (bot-walled sites, rendered up front), or
+// needsHeadlessRender() spotting an empty SPA shell mid-pipeline.
+
+import { fetchRenderedHtml } from '../lib/fetchViaApify.js';
 
 const EMPTY_ROOT_RE = /<div[^>]+id=["'](root|app|__next)["']/i;
 const SPA_BUNDLE_RE = /_next\/static|\/static\/js\/main\.[a-z0-9]+\.js|vite\/client|assets\/index-[a-z0-9]+\.js/i;
@@ -39,12 +40,29 @@ export function needsHeadlessRender(html, detection) {
   return { needed: false, reasonCode: null };
 }
 
-export async function renderHeadless(_url) {
-  const err = new Error(
-    'Headless rendering is not implemented yet — deferred until a real source ' +
-    'demonstrates the cheaper paths (adapters, shadow APIs, plain fetch + LLM) ' +
-    'cannot get its data. See docs/plan for the reasoning.'
-  );
-  err.reasonCode = 'render_unsupported';
-  throw err;
+// Headless rendering, now real: museum sources proved it necessary (MoMA,
+// the Met, Frick, Brooklyn Museum, Gagosian, and DIA /exhibitions all
+// answer plain HTTP with a 403/418/429 bot wall; the Guggenheim's
+// exhibitions page is an empty JS shell). Delegates to the same Apify
+// renderer dia.js/umma.js already use (scrapers/lib/fetchViaApify.js) — no
+// local headless-browser dependency added. Paid per call, so sources that
+// need it are stored with render_mode='headless' and min_recheck_hours
+// (see genericurl/index.js) rather than rendering on every run.
+//
+// Without APIFY_TOKEN this still fails loudly-but-softly with
+// 'render_unsupported' (a soft reason code — never counts toward a source
+// going 'broken').
+export async function renderHeadless(url) {
+  if (!process.env.APIFY_TOKEN) {
+    const err = new Error('Headless rendering needs APIFY_TOKEN (scrapers/lib/fetchViaApify.js)');
+    err.reasonCode = 'render_unsupported';
+    throw err;
+  }
+  const html = await fetchRenderedHtml(url);
+  if (!html) {
+    const err = new Error(`Apify render returned no HTML for ${url}`);
+    err.reasonCode = 'render_failed';
+    throw err;
+  }
+  return html;
 }

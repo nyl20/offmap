@@ -32,6 +32,7 @@ export type OffmapEvent = {
   subCategories: string[];
   startTime: string;
   endTime: string | null;
+  kind: 'event' | 'exhibition';
   priceText: string | null;
   isFree: boolean;
   imageUrl: string | null;
@@ -43,6 +44,10 @@ export type OffmapEvent = {
   externalId: string | null;
   tags: string[];
   isFeatured: boolean;
+  /** Set when an approved organizer posted/claimed this event. */
+  organizerId: string | null;
+  goingCount: number;
+  ctaLabel: string | null;
   venue: OffmapVenue;
 };
 
@@ -84,6 +89,7 @@ export function toOffmapEvent(row: EventWithVenueRow): OffmapEvent {
     subCategories: row.sub_categories,
     startTime: row.start_time,
     endTime: row.end_time,
+    kind: row.event_kind ?? 'event',
     priceText: row.price_text,
     isFree: row.is_free,
     // Falls back to the venue's own photo when the event itself has none —
@@ -91,13 +97,20 @@ export function toOffmapEvent(row: EventWithVenueRow): OffmapEvent {
     // path), so this is a free improvement over showing the no-image tile.
     imageUrl: row.image_url ?? row.venues?.image_url ?? null,
     websiteUrl: row.ticket_url ?? row.source_url,
-    ticketUrl: row.ticket_url,
+    // Only a *distinct* ticket link counts as one: insert_event defaults
+    // ticket_url to source_url when the scraper had no separate ticket page,
+    // and showing "Buy Tickets"/"RSVP" for what is really just the listing
+    // page overpromises — getEventCtaLabel falls back to "View Event" here.
+    ticketUrl: row.ticket_url && row.ticket_url !== row.source_url ? row.ticket_url : null,
     organizerName: row.organizer_name,
     ageRestriction: row.age_restriction,
     sourceName: row.source_name,
     externalId: row.external_id,
     tags: row.tags,
     isFeatured: row.is_featured,
+    organizerId: row.organizer_id ?? null,
+    goingCount: row.going_count ?? 0,
+    ctaLabel: row.cta_label ?? null,
     venue: toOffmapVenue(row.venues),
   };
 }

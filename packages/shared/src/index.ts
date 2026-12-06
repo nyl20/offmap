@@ -2,6 +2,7 @@ export * from './categories';
 export * from './feedback';
 export * from './images';
 export * from './markets';
+export * from './organizers';
 export * from './photo-prefilter';
 export * from './splash';
 export * from './tokens';

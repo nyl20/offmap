@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { ClockIcon, MapPinIcon, PhoneIcon } from '@phosphor-icons/react/ssr';
 
 import { getDuplicateVenueIds, getEventsByVenueIds, getVenueById } from '@offmap/db';
-import { buildDirectionsUrl, primaryCategory, resolveDisplayImageUrl, splitVenueHoursRows, toOffmapEvent } from '@offmap/shared';
+import { buildDirectionsUrl, isOnView, resolveDisplayImageUrl, splitVenueHoursRows, toOffmapEvent, venuePrimaryCategory } from '@offmap/shared';
 
 import { ActionButtons } from '@/components/detail/action-buttons';
 import { DetailHero } from '@/components/detail/detail-hero';
@@ -44,10 +44,17 @@ export default async function VenueDetailPage({ params }: PageProps) {
   // see getDuplicateVenueIds for why. Query events across the whole
   // cluster, not just venue.id.
   const duplicateVenueIds = await getDuplicateVenueIds(supabase, venue.id);
-  const upcomingRows = await getEventsByVenueIds(supabase, duplicateVenueIds);
-  const upcomingEvents = upcomingRows.map(toOffmapEvent);
+  const eventRows = await getEventsByVenueIds(supabase, duplicateVenueIds);
+  // Exhibitions already open get their own "On view" rail (soonest-closing
+  // first); everything else — including shows that haven't opened yet — is
+  // "upcoming".
+  const allEvents = eventRows.map(toOffmapEvent);
+  const onViewEvents = allEvents
+    .filter((event) => isOnView(event))
+    .sort((a, b) => (a.endTime ?? '').localeCompare(b.endTime ?? ''));
+  const upcomingEvents = allEvents.filter((event) => !isOnView(event));
 
-  const category = primaryCategory(venue.categories);
+  const category = venuePrimaryCategory(venue);
   const accent = category?.accent ?? 'lavender';
   const hoursRows = splitVenueHoursRows(venue.venue_opening_hours);
   const directionsUrl = buildDirectionsUrl(venue.address);
@@ -96,6 +103,19 @@ export default async function VenueDetailPage({ params }: PageProps) {
               <div className={styles.section}>
                 <h4>About</h4>
                 <p>{venue.description}</p>
+              </div>
+            ) : null}
+
+            {onViewEvents.length > 0 ? (
+              <div className={railStyles.rowSection}>
+                <div className={railStyles.rowHead}>
+                  <h3 className={railStyles.rowTitle}>On view now</h3>
+                </div>
+                <div className={railStyles.rail}>
+                  {onViewEvents.map((event) => (
+                    <EventCard key={event.id} event={event} />
+                  ))}
+                </div>
               </div>
             ) : null}
 

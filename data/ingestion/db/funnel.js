@@ -1,4 +1,4 @@
-import { normalizeText, buildSearchText, splitUSAddress, normalizeTags } from '../scrapers/utils.js';
+import { normalizeText, buildSearchText, splitUSAddress, normalizeTags, normalizeEventTimes } from '../scrapers/utils.js';
 import { classify } from '../scrapers/classify.js';
 import { DEFAULT_MARKET_SLUG, getMarket, inBbox } from '../config/markets.js';
 
@@ -10,14 +10,23 @@ function parseBool(val) {
 // default — callers that invoke both for one row (runner.js, csv-intake.js)
 // should compute this once and pass it to both to avoid running the
 // classify() regex scan twice per row.
+//
+// `row.classify_skip_description` lets a scraper whose categories are fully
+// determined by structured data (residentadvisor.js: always Music, plus a
+// Nightlife hint) keep its prose description for display/search without
+// that prose tripping the keyword RULES — RA write-ups say things like "he'll
+// play all night" (→ Theater) and venue names like "Bossa Nova Civic Club"
+// (→ Civic).
 export function classifyRow(row) {
   return classify({
     title: row.title,
-    description: row.description,
+    description: row.classify_skip_description ? null : row.description,
     category: row.category,
     tags: normalizeTags(row.tags),
     venue_name: row.venue_name,
     subCategoryHint: row.sub_category_hint,
+    categoryHints: row.category_hints,
+    fallbackCategoryHints: row.fallback_category_hints,
   });
 }
 
@@ -94,6 +103,11 @@ export async function insertEvent(db, venueId, row, fetchedAt, classification) {
   const marketConfig = getMarket(row.market ?? DEFAULT_MARKET_SLUG);
   if (!marketConfig) throw new Error(`insertEvent: unknown market "${row.market}"`);
 
+  // Naive local timestamps → explicit UTC (see normalizeEventTimes in
+  // scrapers/utils.js). Covers every path into insert_event — runner, CSV
+  // intake, TikTok import confirm — not just the scrapers.
+  normalizeEventTimes(row, marketConfig.timezone);
+
   const tagList = normalizeTags(row.tags);
 
   const normalizedTitle = normalizeText(row.title);
@@ -137,6 +151,10 @@ export async function insertEvent(db, venueId, row, fetchedAt, classification) {
     p_confidence_score:  row.confidence_score ?? null,
     p_notes:             row.notes ?? null,
     p_submitted_by_user_id: row.submitted_by_user_id ?? null,
+    // Only sent for exhibitions: insert_event's p_event_kind defaults to
+    // 'event', and leaving it out keeps every other scraper working against
+    // a database that predates 20261203000000_add_exhibitions.sql.
+    ...(row.event_kind && row.event_kind !== 'event' ? { p_event_kind: row.event_kind } : {}),
   });
 
   if (error) throw new Error(`insert_event failed: ${error.message}`);

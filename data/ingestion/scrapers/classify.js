@@ -44,7 +44,28 @@ const CATEGORY_ALIASES = {
   community: 'Community & Culture',
   shop:      'Shopping',
   craft:     'Arts & Crafts',
+  club:      'Nightlife',
 };
+
+// Music-genre labels some sources pass as their raw `category` — notably
+// scrapers/residentadvisor.js, whose rows used to carry `category: genres[0]`
+// ("Techno", "House", …). None of these appeared in CATEGORY_ALIASES, so
+// those events (no description either) matched nothing and ended up with
+// `categories = []`. Exact match on the lowercased category string, same as
+// CATEGORY_ALIASES — deliberately NOT run as free-text regexes over
+// title/description, since bare words like "house", "bass", "pop" or
+// "experimental" are far too ambiguous in prose ("open house").
+const MUSIC_GENRE_ALIASES = new Set([
+  'house', 'deep house', 'tech house', 'progressive house', 'acid house',
+  'techno', 'dub techno', 'minimal', 'acid', 'electro', 'electronic',
+  'ghetto tech', 'ghettotech', 'bass', 'drum & bass', 'drum and bass', 'dnb',
+  'dubstep', 'breakbeat', 'breaks', 'garage', 'uk garage', 'trance',
+  'ambient', 'downtempo', 'experimental', 'disco', 'nu disco', 'italo disco',
+  'funk / soul', 'funk', 'soul', 'hip-hop', 'hip hop', 'rap', 'r&b',
+  'amapiano', 'afrobeat', 'afrobeats', 'afro house', 'reggaeton', 'dancehall',
+  'reggae', 'dub', 'jungle', 'footwork', 'jersey club', 'baile funk',
+  'pop', 'rock', 'indie', 'jazz', 'latin', 'industrial', 'hardcore', 'gabber',
+]);
 
 // Phrases that always resolve to a fixed multi-category + sub-category pair,
 // regardless of any other signal in the text.
@@ -65,6 +86,7 @@ const RULES = [
   // Music
   { test: /\b(concert|gig|live music|open mic|karaoke night|dj set|album release|listening party|jam session)\b/, categories: ['Music'], subCategories: ['Live Music'] },
   { test: /\bmusic festival\b/, categories: ['Music'], subCategories: ['Festival'] },
+  { test: /\b(djs?|b2b|all night long)\b/, categories: ['Music'], subCategories: ['DJ Set'] },
 
   // Nightlife
   { test: /\b(nightclub|club night|rave|afterparty|after-party|warehouse party|bottle service)\b/, categories: ['Nightlife'], subCategories: ['Club Night'] },
@@ -75,10 +97,14 @@ const RULES = [
 
   // Arts & Crafts
   { test: /\b(craft fair|craft market)\b/, categories: ['Arts & Crafts'], subCategories: ['Craft Fair'] },
-  { test: /\b(pottery|ceramics)\b/, categories: ['Arts & Crafts'], subCategories: ['Pottery'] },
-  { test: /\b(knitting|crochet)\b/, categories: ['Arts & Crafts'], subCategories: ['Fiber Arts'] },
-  { test: /\b(paint and sip|paint & sip|painting class)\b/, categories: ['Arts & Crafts'], subCategories: ['Paint & Sip'] },
-  { test: /\bjewelry making\b/, categories: ['Arts & Crafts'], subCategories: ['Jewelry Making'] },
+  { test: /\b(pottery|ceramics|wheel throwing|hand-?building|clay (workshop|class|night|studio))\b/, categories: ['Arts & Crafts'], subCategories: ['Pottery'] },
+  { test: /\b(knitting|knit night|knit (and|&|n) sip|knit club|stitch club|crochet|sewing|embroidery|cross-?stitch|needlepoint|quilting|mending|visible mending|macrame|weaving (workshop|class)|punch needle|tufting)\b/, categories: ['Arts & Crafts'], subCategories: ['Fiber Arts'] },
+  { test: /\b(paint and sip|paint & sip|paint n sip|sip and paint|sip & paint|sip n paint|painting class|painting workshop|watercolou?r (workshop|class))\b/, categories: ['Arts & Crafts'], subCategories: ['Paint & Sip'] },
+  { test: /\b(jewelry making|jewellery making|jewelry workshop|chainmail|beading|bead workshop)\b/, categories: ['Arts & Crafts'], subCategories: ['Jewelry Making'] },
+  { test: /\b(figure drawing|life drawing|drawing class|drawing workshop|sketch night|croquis)\b/, categories: ['Arts & Crafts'], subCategories: ['Drawing'] },
+  // Specific "making" phrases only — bare "printing"/"glass"/"leather" are
+  // far too ambiguous in prose (an exhibition of prints, a glass of wine).
+  { test: /\b(candle[- ]making|candle workshop|terrarium|wreath[- ]making|flower arranging|floral (design )?workshop|bouquet workshop|calligraphy|block printing (workshop|class)|printmaking (workshop|class|studio)|screen ?printing (workshop|class)|bookbinding|soap[- ]making|mosaic (workshop|class)|woodworking|leather ?(working|craft|workshop|class)|stained glass (workshop|class)|glassblowing|neon sign making|collage (workshop|night)|zine[- ]making|craft night|crafternoon|diy workshop)\b/, categories: ['Arts & Crafts'], subCategories: ['Craft Workshop'] },
 
   // Arts & Performance
   { test: /\b(theater|theatre|play|musical)\b/, categories: ['Arts & Performance'], subCategories: ['Theater'] },
@@ -110,11 +136,16 @@ const RULES = [
   { test: /\b(volunteer|volunteering)\b/, categories: ['Community & Culture'], subCategories: ['Volunteering'] },
   { test: /\b(cultural festival|heritage festival|heritage month)\b/, categories: ['Community & Culture'], subCategories: ['Cultural Festival'] },
   { test: /\b(parade|block party)\b/, categories: ['Community & Culture'], subCategories: ['Parade'] },
-  { test: /\b(town hall|community meeting|civic)\b/, categories: ['Community & Culture'], subCategories: ['Civic'] },
+  // `civic(?!\s+club)`: Bossa Nova Civic Club is a Bushwick nightclub, and
+  // its name rode along in every event's classification text.
+  { test: /\b(town hall|community meeting|civic(?!\s+club))\b/, categories: ['Community & Culture'], subCategories: ['Civic'] },
 
   // Talks & Education
   { test: /\b(lecture|panel discussion|panel talk)\b/, categories: ['Talks & Education'], subCategories: ['Lecture'] },
-  { test: /\b(workshop|seminar)\b/, categories: ['Talks & Education'], subCategories: ['Workshop'] },
+  // `unless`: a pottery/sewing/figure-drawing workshop is an Arts & Crafts
+  // event, not also a Talks & Education one — the generic word "workshop"
+  // only counts when nothing more specific claimed the event.
+  { test: /\b(workshop|seminar)\b/, categories: ['Talks & Education'], subCategories: ['Workshop'], unless: ['Arts & Crafts'] },
   { test: /\b(book club|author talk|book signing)\b/, categories: ['Talks & Education'], subCategories: ['Book Club'] },
   { test: /\b(walking tour|guided tour|history tour)\b/, categories: ['Talks & Education'], subCategories: ['Tour'] },
 
@@ -155,21 +186,54 @@ function buildClassificationText({ title, description, category, tags, venue_nam
  * craft=pottery/shop=books tag to a specific sub-category), stronger and
  * more precise than anything the keyword RULES below could infer from free
  * text, so it isn't gated behind a regex match.
+ *
+ * `categoryHints`, when given, works the same way for top-level categories:
+ * a scraper that *knows* something the text can't show (e.g.
+ * residentadvisor.js: a 23:00 start on a club-listings site is Nightlife)
+ * passes it here. Values outside CATEGORIES are dropped, since the DB CHECK
+ * constraint would reject the whole row otherwise.
+ *
+ * `fallbackCategoryHints` are only applied when everything above produced
+ * no category at all. For a source's *broad* labels that are right as a
+ * last resort but too coarse to stack on top of a precise match — e.g.
+ * Luma's "Arts & Culture" or Eventbrite's "Science & Technology": a Luma
+ * film screening should land in Arts & Performance via RULES, not also in
+ * Community & Culture just because Luma filed it under Arts & Culture.
  */
 export function classify(fields) {
   const text = buildClassificationText(fields);
   const categories = new Set();
   const subCategories = new Set();
 
-  for (const rule of [...HARD_RULES, ...RULES]) {
-    if (rule.test.test(text)) {
-      rule.categories.forEach(c => categories.add(c));
-      rule.subCategories.forEach(s => subCategories.add(s));
-    }
+  const allRules = [...HARD_RULES, ...RULES];
+  const applyRule = rule => {
+    rule.categories.forEach(c => categories.add(c));
+    rule.subCategories.forEach(s => subCategories.add(s));
+  };
+  for (const rule of allRules) {
+    if (!rule.unless && rule.test.test(text)) applyRule(rule);
   }
 
-  const alias = CATEGORY_ALIASES[String(fields?.category ?? '').toLowerCase().trim()];
+  const rawCategory = String(fields?.category ?? '').toLowerCase().trim();
+  const alias = CATEGORY_ALIASES[rawCategory];
   if (alias) categories.add(alias);
+  if (MUSIC_GENRE_ALIASES.has(rawCategory)) categories.add('Music');
+
+  for (const hint of fields?.categoryHints ?? []) {
+    if (CATEGORIES.includes(hint)) categories.add(hint);
+  }
+
+  // Rules with `unless` run last, so they can see categories from every
+  // other rule and from scraper hints (e.g. Eventbrite's Hobbies › DIY).
+  for (const rule of allRules) {
+    if (rule.unless && !rule.unless.some(c => categories.has(c)) && rule.test.test(text)) applyRule(rule);
+  }
+
+  if (!categories.size) {
+    for (const hint of fields?.fallbackCategoryHints ?? []) {
+      if (CATEGORIES.includes(hint)) categories.add(hint);
+    }
+  }
 
   if (fields?.subCategoryHint) subCategories.add(fields.subCategoryHint);
 

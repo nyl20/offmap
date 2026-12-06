@@ -35,4 +35,7 @@ export type OffmapEvent = {
   categoryLabels?: string[];
   createdAt: string;
   isFeatured: boolean;
+  /** Set when an approved organizer posted/claimed this event (supabase/migrations/20261206000000_add_organizers.sql). */
+  organizerId?: string;
+  goingCount?: number;
 };

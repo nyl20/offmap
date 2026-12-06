@@ -1,0 +1,59 @@
+.error {
+  margin: 16px 0 0;
+  font-size: 13px;
+  color: var(--color-coral);
+}
+
+.mapSection {
+  margin-top: 56px;
+  scroll-margin-top: calc(var(--header-height) + 16px);
+}
+
+.mapHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-label-accent);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.titleDot {
+  color: var(--color-text-tertiary);
+}
+
+.mapGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 20px;
+  height: 540px;
+}
+
+@media (max-width: 900px) {
+  .mapGrid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 380px auto;
+    height: auto;
+  }
+
+  .mapGrid > aside {
+    max-height: 520px;
+  }
+}

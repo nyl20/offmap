@@ -15,7 +15,7 @@
 // produce with a non-null reasonCode that ISN'T a real failure — a pipeline
 // limitation (LLM budget hit) or a quality signal (low confidence), not the
 // source itself being unreachable/broken.
-const SOFT_REASON_CODES = new Set(['llm_budget_exhausted', 'render_unsupported']);
+const SOFT_REASON_CODES = new Set(['llm_budget_exhausted', 'render_unsupported', 'llm_error']);
 
 export async function getActiveSources(db) {
   const { data, error } = await db.from('event_sources').select('*').in('status', ['active', 'quiet']);
@@ -35,10 +35,11 @@ async function getSourceById(db, id) {
   return data;
 }
 
-// Always inserts as 'candidate' (never 'active') regardless of what the
-// caller passes — promoting a freshly onboarded source to 'active' is a
-// deliberate manual step (see supabase/reviews/event_sources_review.sql),
-// not something the onboarding script decides on its own.
+// Inserts as 'candidate' unless the caller explicitly passes
+// `status: 'active'` — only pipelines/seed-art-sources.js does, for its
+// hand-verified list (config/art-sources.json). Everything discovered or
+// onboarded ad hoc still waits for a human to promote it (see
+// supabase/reviews/event_sources_review.sql).
 //
 // `market` defaults to 'nyc' — every call site predating the Metro Detroit
 // expansion keeps onboarding NYC sources unchanged. It's stamped onto every
@@ -46,17 +47,36 @@ async function getSourceById(db, id) {
 // scrapers/genericurl/index.js's toEventRow), which is what lets
 // upsertVenue validate/write the right market for venues discovered through
 // a generic-URL source.
-export async function insertSource(db, { url, venueId = null, market = 'nyc' }) {
+//
+// contentKind / renderMode / minRecheckHours map to the columns added in
+// supabase/migrations/20261203000000_add_exhibitions.sql; they're only sent
+// when set to a non-default value, so onboarding a plain events URL still
+// works against a database without that migration.
+export async function insertSource(db, {
+  url, venueId = null, market = 'nyc', status = 'candidate',
+  contentKind = null, renderMode = null, minRecheckHours = null,
+}) {
+  const row = { url, venue_id: venueId, status: status === 'active' ? 'active' : 'candidate', market };
+  if (contentKind && contentKind !== 'events') row.content_kind = contentKind;
+  if (renderMode && renderMode !== 'http') row.render_mode = renderMode;
+  if (minRecheckHours) row.min_recheck_hours = minRecheckHours;
   const { data, error } = await db.from('event_sources')
-    .insert({ url, venue_id: venueId, status: 'candidate', market })
+    .insert(row)
     .select('*')
     .single();
   if (error) throw new Error(`insertSource failed: ${error.message}`);
   return data;
 }
 
-function maxStartTime(rows) {
-  const times = (rows ?? []).map(r => new Date(r.start_time)).filter(d => !isNaN(d));
+// Latest date a source's rows reach: start_time for one-off events, the
+// closing date for exhibitions. recompute_source_health flips an 'active'
+// source to 'quiet' when this falls 45 days behind — an exhibitions page
+// whose shows all opened months ago is still very much live while they're
+// on view.
+function maxSeenTime(rows) {
+  const times = (rows ?? [])
+    .map(r => new Date(r.event_kind === 'exhibition' ? (r.end_time ?? r.start_time) : r.start_time))
+    .filter(d => !isNaN(d));
   if (!times.length) return null;
   return new Date(Math.max(...times.map(d => d.getTime()))).toISOString();
 }
@@ -88,7 +108,7 @@ export async function recordSourceCheck(db, id, result) {
 
   if (result.status === 'success' || result.status === 'low_confidence') {
     patch.last_success_at = result.checkedAt;
-    const newSeenAt = maxStartTime(result.rows);
+    const newSeenAt = maxSeenTime(result.rows);
     const prevSeenAt = current?.last_event_seen_at ? new Date(current.last_event_seen_at) : null;
     if (newSeenAt && (!prevSeenAt || new Date(newSeenAt) > prevSeenAt)) {
       patch.last_event_seen_at = newSeenAt;

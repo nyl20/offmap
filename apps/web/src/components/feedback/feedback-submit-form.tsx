@@ -3,18 +3,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 
-import {
-  getProfile,
-  insertFeedbackPost,
-  updateFeedbackPost,
-  type FeedbackKind,
-  type FeedbackVisibility,
-  type ProfileRow,
-} from '@offmap/db';
+import { getProfile, type FeedbackKind, type FeedbackVisibility, type ProfileRow } from '@offmap/db';
 
 import { useAuth } from '@/lib/auth-context';
 import { getBrowserSupabase } from '@/lib/supabase/client';
-import { uploadFeedbackPhoto } from '@/lib/upload-photo';
+import { submitFeedback } from '@/lib/submit-feedback';
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { KindIcon } from './kind-icon';
 import styles from './feedback-submit-form.module.css';
@@ -25,7 +18,7 @@ const KIND_ITEMS = [
 ];
 
 const VISIBILITY_ITEMS = [
-  { key: 'public', label: 'Public board' },
+  { key: 'public', label: 'Town Square' },
   { key: 'dev_only', label: 'Just the dev team' },
 ];
 
@@ -66,34 +59,13 @@ export function FeedbackSubmitForm() {
     }
 
     setLoading(true);
-    const supabase = getBrowserSupabase();
     let post;
     try {
-      post = await insertFeedbackPost(supabase, {
-        kind,
-        title: title.trim(),
-        description: description.trim(),
-        authorId: user.id,
-        isAnonymous,
-        visibility,
-      });
+      post = await submitFeedback({ kind, title, description, visibility, isAnonymous, authorId: user.id, file });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit — try again.');
       setLoading(false);
       return;
-    }
-
-    // The post itself is already saved at this point — a failed image
-    // attach (a rejected photo, a flaky upload) shouldn't strand the user
-    // on this form looking like nothing happened, or invite a duplicate
-    // resubmit. Surface it after landing on the post instead of here.
-    if (file) {
-      try {
-        const imagePath = await uploadFeedbackPhoto(supabase, file, post.id, user.id);
-        await updateFeedbackPost(supabase, post.id, { imagePath });
-      } catch (err) {
-        console.error('failed to attach feedback image', err);
-      }
     }
 
     router.push(`/feedback/${post.id}`);

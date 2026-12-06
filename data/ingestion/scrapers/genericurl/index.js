@@ -50,6 +50,9 @@ function toEventRow(row, source) {
     tags:               row.tags ?? [],
     price_text:         row.price_text ?? null,
     is_free:            row.is_free ?? 'false',
+    // 'exhibition' rows (content_kind='exhibitions' sources) — passed
+    // through to insert_event's p_event_kind by db/funnel.js.
+    event_kind:         row.event_kind ?? 'event',
     organizer_name:     row.organizer_name ?? null,
     image_url:          row.image_url ?? null,
     ticket_url:         row.ticket_url ?? null,
@@ -57,22 +60,60 @@ function toEventRow(row, source) {
     source_url:         row.source_url ?? source.url,
     source_name:        row.source_name ?? (source.platform ? source.platform : new URL(source.url).hostname),
     confidence_score:   row.confidence_score ?? null,
-    review_status:      row.review_status ?? ((row.confidence_score ?? 0) >= 0.7 ? 'candidate' : 'needs_review'),
+    // A source pinned to a known venue (event_sources.venue_id) had its
+    // first extraction reviewed by a person before it was activated
+    // (pipelines/seed-art-sources.js, or a manual candidate → active
+    // promotion), so its rows clear at a lower bar — a museum's events page
+    // often lists no per-item description, which alone costs 0.1.
+    review_status:      row.review_status ?? (
+      (row.confidence_score ?? 0) >= (source.venue_id ? 0.5 : 0.7) ? 'candidate' : 'needs_review'
+    ),
   };
+}
+
+// Headless (Apify) renders are paid per call and exhibition pages change
+// slowly, so a headless source with no explicit min_recheck_hours is still
+// only re-rendered about weekly.
+const DEFAULT_HEADLESS_RECHECK_HOURS = 168;
+
+export function recheckHours(source) {
+  return source.min_recheck_hours ?? (source.render_mode === 'headless' ? DEFAULT_HEADLESS_RECHECK_HOURS : null);
+}
+
+export function isDueForCheck(source, now = Date.now()) {
+  const hours = recheckHours(source);
+  if (!hours || !source.last_checked_at) return true;
+  return now - new Date(source.last_checked_at).getTime() >= hours * 60 * 60 * 1000;
+}
+
+// The source's own venue (event_sources.venue_id) as { name, address }, for
+// pipeline.js to apply to rows — see exhibitionRows.js applyPinnedVenue.
+export async function loadPinnedVenues(db, sources) {
+  const ids = [...new Set(sources.map(s => s.venue_id).filter(Boolean))];
+  const byId = new Map();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await db.from('venues').select('id, name, address').in('id', ids.slice(i, i + 200));
+    if (error) throw new Error(`loadPinnedVenues failed: ${error.message}`);
+    for (const v of data ?? []) byId.set(v.id, { name: v.name, address: v.address });
+  }
+  return byId;
 }
 
 export async function fetchEvents() {
   const db = getDb();
-  const sources = await getActiveSources(db);
+  const allSources = await getActiveSources(db);
+  const sources = allSources.filter(s => isDueForCheck(s));
   const llmBudget = { used: 0, max: MAX_LLM_CALLS_PER_RUN };
+  const venues = await loadPinnedVenues(db, sources);
 
-  console.log(`[genericurl] checking ${sources.length} active/quiet source(s)`);
+  console.log(`[genericurl] checking ${sources.length} active/quiet source(s)`
+    + (allSources.length > sources.length ? ` (${allSources.length - sources.length} not due yet — min_recheck_hours)` : ''));
 
   const rows = [];
   for (const source of sources) {
     let result;
     try {
-      result = await processSource(source, { llmBudget });
+      result = await processSource({ ...source, venue: venues.get(source.venue_id) ?? null }, { llmBudget, db });
     } catch (err) {
       // A bug in the pipeline itself, not a classified source failure —
       // still recorded as a hard failure (`blocked`) rather than crashing

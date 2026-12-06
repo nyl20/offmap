@@ -1,0 +1,154 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--color-bg-sheet);
+  flex: none;
+}
+
+.name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.badge {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-lavender-soft);
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.meta {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--color-text-tertiary);
+}
+
+.meta a {
+  color: var(--color-text-secondary);
+}
+
+.bio {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px 20px;
+  margin: 0;
+}
+
+.row dt {
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-tertiary);
+}
+
+.row dd {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.links {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.links a {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+
+.noteField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.noteField textarea {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-sheet);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-coral);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.approve,
+.secondary,
+.danger {
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.approve {
+  border: none;
+  background: var(--color-mint);
+  color: #fffdf6;
+}
+
+.secondary {
+  border: 1px solid var(--color-border);
+  background: none;
+  color: var(--color-text);
+}
+
+.danger {
+  border: 1px solid var(--color-coral);
+  background: none;
+  color: var(--color-coral);
+}
+
+.approve:disabled,
+.secondary:disabled,
+.danger:disabled {
+  opacity: 0.6;
+}

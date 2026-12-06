@@ -2,11 +2,14 @@
 
 import { CaretLeftIcon, MagnifyingGlassIcon, XIcon } from '@phosphor-icons/react/ssr';
 
-import { CATEGORIES, type OffmapCategory } from '@offmap/shared';
+import { CATEGORIES, type CategoryMeta, type OffmapCategory } from '@offmap/shared';
 
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
+import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { CategoryIcon } from '@/lib/icons';
 import styles from './map-filters-overlay.module.css';
+
+const getCategoryId = (cat: CategoryMeta) => cat.id;
 
 export type DiscoverKindFilter = 'all' | 'events' | 'places';
 
@@ -40,6 +43,7 @@ export function MapFiltersOverlay({
   onSubcategoryChange,
 }: MapFiltersOverlayProps) {
   const activeCategoryMeta = CATEGORIES.find((c) => c.id === activeCategory);
+  const orderedCategories = useSortedByCategoryOrder(CATEGORIES, getCategoryId);
 
   return (
     <div className={styles.overlay}>
@@ -106,7 +110,7 @@ export function MapFiltersOverlay({
           >
             All
           </button>
-          {CATEGORIES.map((cat) => (
+          {orderedCategories.map((cat) => (
             <button key={cat.id} type="button" className={styles.pill} onClick={() => onCategoryChange(cat.id)}>
               <CategoryIcon category={cat.id} size={14} weight="regular" />
               {cat.shortLabel}

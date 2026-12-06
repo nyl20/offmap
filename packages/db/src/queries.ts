@@ -10,6 +10,20 @@ import type {
   FeedbackPostRow,
   FeedbackPostWithAuthorRow,
   FeedbackVisibility,
+  CohostInviteRow,
+  CohostStatus,
+  EventCohostRow,
+  EventInteractionKind,
+  NotificationWithContextRow,
+  OrganizerApplicationRow,
+  OrganizerDropRow,
+  OrganizerMapPin,
+  OrganizerPhotoRow,
+  OrganizerRefStatsRow,
+  OrganizerDailyStatsRow,
+  OrganizerEventStatsRow,
+  OrganizerRow,
+  OrganizerStatus,
   PhotoCommentRow,
   PhotoCommentWithAuthorRow,
   PhotoRow,
@@ -35,11 +49,15 @@ import type {
 // (`select('category, venues!inner(longitude, latitude)')`). Every event
 // already has a `not null references venues(id)`, so this is behaviorally
 // identical to a plain embed for every existing caller.
+// Event lists order by is_featured desc, sort_demoted asc, then time:
+// sort_demoted (generated column, 20261204000000_add_events_sort_demoted.sql)
+// is true for non-featured NYC Parks events, so every other source sorts
+// ahead of them while featured events stay on top regardless of source.
 const EVENT_WITH_VENUE_SELECT = `
-  id, venue_id, title, description, categories, sub_categories, start_time, end_time,
+  id, venue_id, title, description, categories, sub_categories, start_time, end_time, event_kind,
   price_text, is_free, image_url, community_image_path, rating_avg, rating_count,
   source_url, ticket_url, organizer_name, is_featured,
-  age_restriction, source_name, external_id, tags,
+  age_restriction, source_name, external_id, tags, organizer_id, going_count, cta_label,
   venues!inner (
     id, name, address, address_line, city, region, neighborhood,
     website_url, venue_opening_hours, latitude, longitude, image_url,
@@ -65,6 +83,7 @@ export async function getUpcomingEvents(
     .select(EVENT_WITH_VENUE_SELECT)
     .gte('start_time', new Date().toISOString())
     .order('is_featured', { ascending: false })
+    .order('sort_demoted', { ascending: true })
     .order('start_time', { ascending: true })
     .limit(limit);
 
@@ -96,19 +115,58 @@ export async function getEventsByIds(
   return (data ?? []) as unknown as EventWithVenueRow[];
 }
 
+// Upcoming events at these venues, plus exhibitions there that have already
+// opened but not yet closed — a venue page should list a show for its whole
+// run, not only until its opening day. Callers split the two with
+// isOnView() from @offmap/shared.
 export async function getEventsByVenueIds(
   supabase: SupabaseClient,
   venueIds: number[]
 ): Promise<EventWithVenueRow[]> {
   if (venueIds.length === 0) return [];
+  const now = new Date().toISOString();
   const { data, error } = await supabase
     .from('events')
     .select(EVENT_WITH_VENUE_SELECT)
     .in('venue_id', venueIds)
-    .gte('start_time', new Date().toISOString())
+    .or(`start_time.gte.${now},and(event_kind.eq.exhibition,end_time.gte.${now})`)
     .order('is_featured', { ascending: false })
+    .order('sort_demoted', { ascending: true })
     .order('start_time', { ascending: true });
   if (error) throw new Error(`getEventsByVenueIds failed: ${error.message}`);
+  return (data ?? []) as unknown as EventWithVenueRow[];
+}
+
+export type GetExhibitionsOnViewOptions = {
+  market?: string;
+  venueIds?: number[];
+  limit?: number;
+};
+
+// Exhibitions open right now (opened on or before today, closing later),
+// soonest-closing first so "last chance" shows lead. getUpcomingEvents
+// deliberately keeps its start_time >= now filter — a show is "upcoming"
+// until it opens and "on view" after; this is the second half.
+export async function getExhibitionsOnView(
+  supabase: SupabaseClient,
+  { market, venueIds, limit = 24 }: GetExhibitionsOnViewOptions = {}
+): Promise<EventWithVenueRow[]> {
+  if (venueIds && venueIds.length === 0) return [];
+  const now = new Date().toISOString();
+  let query = supabase
+    .from('events')
+    .select(EVENT_WITH_VENUE_SELECT)
+    .eq('event_kind', 'exhibition')
+    .lte('start_time', now)
+    .gte('end_time', now)
+    .order('is_featured', { ascending: false })
+    .order('sort_demoted', { ascending: true })
+    .order('end_time', { ascending: true })
+    .limit(limit);
+  if (venueIds) query = query.in('venue_id', venueIds);
+  if (market) query = query.eq('venues.market', market);
+  const { data, error } = await query;
+  if (error) throw new Error(`getExhibitionsOnView failed: ${error.message}`);
   return (data ?? []) as unknown as EventWithVenueRow[];
 }
 
@@ -127,7 +185,7 @@ export async function getEventById(
 
 const VENUE_SELECT = `
   id, name, address, address_line, city, region, neighborhood,
-  categories, sub_categories, is_permanent, website_url,
+  categories, sub_categories, primary_category, is_permanent, website_url,
   venue_opening_hours, description, phone, image_url, community_image_path,
   rating_avg, rating_count, latitude, longitude, is_featured, market
 `;
@@ -332,7 +390,7 @@ export async function getProfile(supabase: SupabaseClient, userId: string): Prom
 export async function updateProfile(
   supabase: SupabaseClient,
   userId: string,
-  patch: Partial<Pick<ProfileRow, 'display_name' | 'avatar_url'>>
+  patch: Partial<Pick<ProfileRow, 'display_name' | 'avatar_url' | 'category_order'>>
 ): Promise<ProfileRow> {
   const { data, error } = await supabase.from('profiles').update(patch).eq('id', userId).select().single();
   if (error) throw new Error(`updateProfile failed: ${error.message}`);
@@ -377,6 +435,25 @@ export async function insertCommunitySubmission(
     .single();
   if (error) throw new Error(`insertCommunitySubmission failed: ${error.message}`);
   return data as CommunitySubmissionRow;
+}
+
+// The signed-in user's submissions that a human has approved — i.e.
+// promoted into real venues/events rows. Pending and discarded rows are
+// deliberately excluded: the profile page only credits suggestions that
+// actually made it onto the map. RLS ("Users view own community
+// submissions") already scopes this to the caller's own rows.
+export async function getApprovedSubmissionsByUser(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<Pick<CommunitySubmissionRow, 'id' | 'kind' | 'name' | 'created_at'>[]> {
+  const { data, error } = await supabase
+    .from('community_submissions')
+    .select('id, kind, name, created_at')
+    .eq('submitted_by_user_id', userId)
+    .eq('status', 'promoted')
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(`getApprovedSubmissionsByUser failed: ${error.message}`);
+  return (data ?? []) as Pick<CommunitySubmissionRow, 'id' | 'kind' | 'name' | 'created_at'>[];
 }
 
 // image_storage_path is set in a second call after uploadSubmissionPhoto
@@ -664,6 +741,27 @@ export async function getFeedbackPosts(
   return (data ?? []) as unknown as FeedbackPostWithAuthorRow[];
 }
 
+export type MyFeedbackPostRow = Pick<
+  FeedbackPostRow,
+  'id' | 'kind' | 'title' | 'upvote_count' | 'visibility' | 'is_hidden' | 'created_at'
+>;
+
+// The signed-in user's own posts (any visibility, hidden included — RLS's
+// owner policy lets authors read all of their own rows), newest first. Feeds
+// the profile page's stats + "your notices" strip.
+export async function getFeedbackPostsByAuthor(
+  supabase: SupabaseClient,
+  authorId: string
+): Promise<MyFeedbackPostRow[]> {
+  const { data, error } = await supabase
+    .from('feedback_posts')
+    .select('id, kind, title, upvote_count, visibility, is_hidden, created_at')
+    .eq('author_id', authorId)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(`getFeedbackPostsByAuthor failed: ${error.message}`);
+  return (data ?? []) as MyFeedbackPostRow[];
+}
+
 export async function getFeedbackPostById(
   supabase: SupabaseClient,
   id: number
@@ -921,4 +1019,364 @@ export async function markEventBeen(supabase: SupabaseClient, userId: string, ev
 export async function unmarkEventBeen(supabase: SupabaseClient, userId: string, eventId: number): Promise<void> {
   const { error } = await supabase.from('been_events').delete().eq('user_id', userId).eq('event_id', eventId);
   if (error) throw new Error(`unmarkEventBeen failed: ${error.message}`);
+}
+
+// ============================================================ organizers ====
+// See supabase/migrations/20261206000000_add_organizers.sql. RLS: anyone
+// reads approved organizers; owners read/write their own row (status is
+// admin-only, enforced by trigger); applications are owner + admin only.
+
+export async function getMyOrganizer(supabase: SupabaseClient, userId: string): Promise<OrganizerRow | null> {
+  const { data, error } = await supabase.from('organizers').select('*').eq('id', userId).maybeSingle();
+  if (error) throw new Error(`getMyOrganizer failed: ${error.message}`);
+  return (data ?? null) as OrganizerRow | null;
+}
+
+export async function getOrganizerById(supabase: SupabaseClient, id: string): Promise<OrganizerRow | null> {
+  const { data, error } = await supabase.from('organizers').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(`getOrganizerById failed: ${error.message}`);
+  return (data ?? null) as OrganizerRow | null;
+}
+
+export async function getOrganizerBySlug(supabase: SupabaseClient, slug: string): Promise<OrganizerRow | null> {
+  const { data, error } = await supabase.from('organizers').select('*').eq('slug', slug).maybeSingle();
+  if (error) throw new Error(`getOrganizerBySlug failed: ${error.message}`);
+  return (data ?? null) as OrganizerRow | null;
+}
+
+export async function isOrganizerSlugTaken(supabase: SupabaseClient, slug: string, exceptId?: string): Promise<boolean> {
+  // Only approved rows (plus the caller's own) are visible under RLS, so a
+  // pending applicant's slug can slip past this; the unique index is the
+  // real guard and its 23505 is surfaced by upsertOrganizer.
+  let query = supabase.from('organizers').select('id').eq('slug', slug);
+  if (exceptId) query = query.neq('id', exceptId);
+  const { data, error } = await query.maybeSingle();
+  if (error) throw new Error(`isOrganizerSlugTaken failed: ${error.message}`);
+  return data != null;
+}
+
+export type OrganizerProfileInput = Partial<
+  Omit<OrganizerRow, 'id' | 'status' | 'verified' | 'submitted_at' | 'approved_at' | 'created_at' | 'updated_at'>
+>;
+
+export async function upsertOrganizer(
+  supabase: SupabaseClient,
+  userId: string,
+  input: OrganizerProfileInput & { status?: OrganizerStatus }
+): Promise<OrganizerRow> {
+  const { data, error } = await supabase
+    .from('organizers')
+    .upsert({ ...input, id: userId }, { onConflict: 'id' })
+    .select()
+    .single();
+  if (error) {
+    if (error.code === '23505') throw new Error('That page link is taken — try another.');
+    throw new Error(`Saving organizer profile failed: ${error.message}`);
+  }
+  return data as OrganizerRow;
+}
+
+export type OrganizerApplicationInput = Omit<
+  OrganizerApplicationRow,
+  'organizer_id' | 'review_note' | 'reviewed_by' | 'reviewed_at' | 'created_at' | 'updated_at'
+>;
+
+export async function getMyOrganizerApplication(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<OrganizerApplicationRow | null> {
+  const { data, error } = await supabase.from('organizer_applications').select('*').eq('organizer_id', userId).maybeSingle();
+  if (error) throw new Error(`getMyOrganizerApplication failed: ${error.message}`);
+  return (data ?? null) as OrganizerApplicationRow | null;
+}
+
+export async function upsertOrganizerApplication(
+  supabase: SupabaseClient,
+  userId: string,
+  input: OrganizerApplicationInput
+): Promise<void> {
+  const { error } = await supabase
+    .from('organizer_applications')
+    .upsert({ ...input, organizer_id: userId }, { onConflict: 'organizer_id' });
+  if (error) throw new Error(`Saving application failed: ${error.message}`);
+}
+
+// Upcoming, displayable events for a public organizer page: their own plus
+// ones they accepted a co-host invite for.
+export async function getOrganizerUpcomingEvents(
+  supabase: SupabaseClient,
+  organizerId: string
+): Promise<EventWithVenueRow[]> {
+  const { data: cohosted } = await supabase
+    .from('event_cohosts')
+    .select('event_id')
+    .eq('organizer_id', organizerId)
+    .eq('status', 'accepted');
+  const cohostIds = (cohosted ?? []).map((r) => r.event_id as number);
+  const now = new Date().toISOString();
+  const upcoming = `end_time.gte.${now},start_time.gte.${now}`;
+  const [own, co] = await Promise.all([
+    supabase.from('events').select(EVENT_WITH_VENUE_SELECT).eq('organizer_id', organizerId).or(upcoming).order('start_time').limit(50),
+    cohostIds.length
+      ? supabase.from('events').select(EVENT_WITH_VENUE_SELECT).in('id', cohostIds).or(upcoming).order('start_time').limit(50)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (own.error) throw new Error(`getOrganizerUpcomingEvents failed: ${own.error.message}`);
+  const rows = [...(own.data ?? []), ...(co.data ?? [])] as unknown as EventWithVenueRow[];
+  return rows.sort((a, b) => a.start_time.localeCompare(b.start_time));
+}
+
+export async function getOrganizerEventStats(
+  supabase: SupabaseClient,
+  range: { from?: string | null; to?: string | null } = {}
+): Promise<OrganizerEventStatsRow[]> {
+  const { data, error } = await supabase.rpc('organizer_event_stats', {
+    p_from: range.from ?? null,
+    p_to: range.to ?? null,
+  });
+  if (error) throw new Error(`organizer_event_stats failed: ${error.message}`);
+  return (data ?? []).map((r: OrganizerEventStatsRow) => ({
+    ...r,
+    rating_avg: r.rating_avg == null ? null : Number(r.rating_avg),
+  }));
+}
+
+export async function getOrganizerDailyStats(
+  supabase: SupabaseClient,
+  range: { from: string; to: string }
+): Promise<OrganizerDailyStatsRow[]> {
+  const { data, error } = await supabase.rpc('organizer_daily_stats', { p_from: range.from, p_to: range.to });
+  if (error) throw new Error(`organizer_daily_stats failed: ${error.message}`);
+  return (data ?? []) as OrganizerDailyStatsRow[];
+}
+
+// ===================================================================== admin ====
+
+export type PendingOrganizerRow = OrganizerRow & {
+  organizer_applications: OrganizerApplicationRow | null;
+  profiles: { username: string } | null;
+};
+
+export async function getOrganizersForReview(
+  supabase: SupabaseClient,
+  statuses: OrganizerStatus[]
+): Promise<PendingOrganizerRow[]> {
+  const { data, error } = await supabase
+    .from('organizers')
+    .select('*, organizer_applications (*), profiles (username)')
+    .in('status', statuses)
+    .order('submitted_at', { ascending: true });
+  if (error) throw new Error(`getOrganizersForReview failed: ${error.message}`);
+  return (data ?? []) as unknown as PendingOrganizerRow[];
+}
+
+export async function reviewOrganizer(
+  supabase: SupabaseClient,
+  input: { organizerId: string; status: OrganizerStatus; note?: string | null; verified?: boolean | null }
+): Promise<void> {
+  const { error } = await supabase.rpc('admin_review_organizer', {
+    p_organizer_id: input.organizerId,
+    p_status: input.status,
+    p_note: input.note ?? null,
+    p_verified: input.verified ?? null,
+  });
+  if (error) throw new Error(`Review failed: ${error.message}`);
+}
+
+export async function isCurrentUserAdmin(supabase: SupabaseClient): Promise<boolean> {
+  const { data, error } = await supabase.rpc('is_admin');
+  if (error) return false;
+  return data === true;
+}
+
+// ============================================================ going / tracking ====
+
+export async function getGoingEventIds(supabase: SupabaseClient, userId: string): Promise<number[]> {
+  const { data, error } = await supabase.from('event_going').select('event_id').eq('user_id', userId);
+  if (error) throw new Error(`getGoingEventIds failed: ${error.message}`);
+  return (data ?? []).map((r) => r.event_id as number);
+}
+
+export async function markGoing(supabase: SupabaseClient, userId: string, eventId: number): Promise<void> {
+  const { error } = await supabase.from('event_going').insert({ user_id: userId, event_id: eventId });
+  if (error && error.code !== '23505') throw new Error(`markGoing failed: ${error.message}`);
+}
+
+export async function unmarkGoing(supabase: SupabaseClient, userId: string, eventId: number): Promise<void> {
+  const { error } = await supabase.from('event_going').delete().eq('user_id', userId).eq('event_id', eventId);
+  if (error) throw new Error(`unmarkGoing failed: ${error.message}`);
+}
+
+export async function getEventGoingCount(supabase: SupabaseClient, eventId: number): Promise<number> {
+  const { data, error } = await supabase.from('events').select('going_count').eq('id', eventId).maybeSingle();
+  if (error) throw new Error(`getEventGoingCount failed: ${error.message}`);
+  return (data?.going_count as number | undefined) ?? 0;
+}
+
+// Fire-and-forget: tracking must never break the page, so errors are
+// swallowed. Deduped server-side to one row per visitor/event/kind/day.
+export async function trackEventInteraction(
+  supabase: SupabaseClient,
+  input: { eventId: number; kind: EventInteractionKind; sessionId: string | null; ref?: string | null }
+): Promise<void> {
+  try {
+    await supabase.rpc('track_event_interaction', {
+      p_event_id: input.eventId,
+      p_kind: input.kind,
+      p_session_id: input.sessionId,
+      p_ref: input.ref ?? null,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+// Venue picker for the organizer event editor — displayable venues whose
+// name matches. Escapes PostgREST's ilike wildcards in the user's text.
+export async function searchVenuesByName(
+  supabase: SupabaseClient,
+  query: string,
+  market: string
+): Promise<Pick<VenueRow, 'id' | 'name' | 'address' | 'neighborhood'>[]> {
+  const q = query.trim().replace(/[%_,()]/g, ' ');
+  if (q.length < 2) return [];
+  const { data, error } = await supabase
+    .from('venues')
+    .select('id, name, address, neighborhood')
+    .eq('market', market)
+    .ilike('name', `%${q}%`)
+    .order('name')
+    .limit(8);
+  if (error) throw new Error(`searchVenuesByName failed: ${error.message}`);
+  return (data ?? []) as Pick<VenueRow, 'id' | 'name' | 'address' | 'neighborhood'>[];
+}
+
+// ======================================================= organizer extras ====
+// See supabase/migrations/20261207000000_organizer_extras.sql.
+
+// ---- follows
+export async function getFollowedOrganizerIds(supabase: SupabaseClient, userId: string): Promise<string[]> {
+  const { data, error } = await supabase.from('organizer_follows').select('organizer_id').eq('user_id', userId);
+  if (error) throw new Error(`getFollowedOrganizerIds failed: ${error.message}`);
+  return (data ?? []).map((r) => r.organizer_id as string);
+}
+
+export async function followOrganizer(supabase: SupabaseClient, userId: string, organizerId: string): Promise<void> {
+  const { error } = await supabase.from('organizer_follows').insert({ user_id: userId, organizer_id: organizerId });
+  if (error && error.code !== '23505') throw new Error(`followOrganizer failed: ${error.message}`);
+}
+
+export async function unfollowOrganizer(supabase: SupabaseClient, userId: string, organizerId: string): Promise<void> {
+  const { error } = await supabase.from('organizer_follows').delete().eq('user_id', userId).eq('organizer_id', organizerId);
+  if (error) throw new Error(`unfollowOrganizer failed: ${error.message}`);
+}
+
+// ---- notifications
+export async function getMyNotifications(supabase: SupabaseClient, limit = 50): Promise<NotificationWithContextRow[]> {
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('*, organizers (slug, display_name, avatar_path), events (id, title, start_time)')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(`getMyNotifications failed: ${error.message}`);
+  return (data ?? []) as unknown as NotificationWithContextRow[];
+}
+
+export async function getUnreadNotificationCount(supabase: SupabaseClient): Promise<number> {
+  const { count, error } = await supabase
+    .from('notifications')
+    .select('id', { count: 'exact', head: true })
+    .is('read_at', null);
+  if (error) return 0;
+  return count ?? 0;
+}
+
+export async function markAllNotificationsRead(supabase: SupabaseClient): Promise<void> {
+  const { error } = await supabase.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null);
+  if (error) throw new Error(`markAllNotificationsRead failed: ${error.message}`);
+}
+
+// ---- co-hosts
+export async function getEventCohosts(supabase: SupabaseClient, eventId: number): Promise<EventCohostRow[]> {
+  const { data, error } = await supabase
+    .from('event_cohosts')
+    .select('event_id, organizer_id, status, organizers (id, slug, display_name, avatar_path, verified)')
+    .eq('event_id', eventId);
+  if (error) throw new Error(`getEventCohosts failed: ${error.message}`);
+  return (data ?? []) as unknown as EventCohostRow[];
+}
+
+export async function getMyCohostInvites(supabase: SupabaseClient): Promise<CohostInviteRow[]> {
+  const { data, error } = await supabase.rpc('my_cohost_invites');
+  if (error) throw new Error(`my_cohost_invites failed: ${error.message}`);
+  return (data ?? []) as CohostInviteRow[];
+}
+
+export async function respondToCohostInvite(
+  supabase: SupabaseClient,
+  input: { eventId: number; organizerId: string; status: Extract<CohostStatus, 'accepted' | 'declined'> }
+): Promise<void> {
+  const { error } = await supabase
+    .from('event_cohosts')
+    .update({ status: input.status })
+    .eq('event_id', input.eventId)
+    .eq('organizer_id', input.organizerId);
+  if (error) throw new Error(`Responding to invite failed: ${error.message}`);
+}
+
+export async function searchOrganizers(
+  supabase: SupabaseClient,
+  query: string,
+  excludeId?: string
+): Promise<Pick<OrganizerRow, 'id' | 'slug' | 'display_name' | 'avatar_path'>[]> {
+  const q = query.trim().replace(/[%_,()]/g, ' ');
+  if (q.length < 2) return [];
+  let req = supabase
+    .from('organizers')
+    .select('id, slug, display_name, avatar_path')
+    .eq('status', 'approved')
+    .or(`display_name.ilike.%${q}%,slug.ilike.%${q}%`)
+    .limit(8);
+  if (excludeId) req = req.neq('id', excludeId);
+  const { data, error } = await req;
+  if (error) throw new Error(`searchOrganizers failed: ${error.message}`);
+  return (data ?? []) as Pick<OrganizerRow, 'id' | 'slug' | 'display_name' | 'avatar_path'>[];
+}
+
+// ---- drops, photo wall, traffic sources, map pins
+export async function getOrganizerUpcomingDrops(supabase: SupabaseClient, organizerId: string): Promise<OrganizerDropRow[]> {
+  const { data, error } = await supabase.rpc('organizer_upcoming_drops', { p_organizer_id: organizerId });
+  if (error) throw new Error(`organizer_upcoming_drops failed: ${error.message}`);
+  return (data ?? []) as OrganizerDropRow[];
+}
+
+export async function getOrganizerPhotoWall(supabase: SupabaseClient, organizerId: string, limit = 24): Promise<OrganizerPhotoRow[]> {
+  const { data, error } = await supabase.rpc('organizer_photo_wall', { p_organizer_id: organizerId, p_limit: limit });
+  if (error) throw new Error(`organizer_photo_wall failed: ${error.message}`);
+  return (data ?? []) as OrganizerPhotoRow[];
+}
+
+export async function getOrganizerRefStats(
+  supabase: SupabaseClient,
+  range: { from?: string | null; to?: string | null } = {}
+): Promise<OrganizerRefStatsRow[]> {
+  const { data, error } = await supabase.rpc('organizer_ref_stats', { p_from: range.from ?? null, p_to: range.to ?? null });
+  if (error) throw new Error(`organizer_ref_stats failed: ${error.message}`);
+  return ((data ?? []) as OrganizerRefStatsRow[]).map((r) => ({ ...r, views: Number(r.views), link_clicks: Number(r.link_clicks) }));
+}
+
+/** Approved organizers that chose a custom map pin (small list; RLS hides the rest). */
+export async function getOrganizerMapPins(supabase: SupabaseClient): Promise<OrganizerMapPin[]> {
+  const { data, error } = await supabase
+    .from('organizers')
+    .select('id, map_pin_style, map_pin_emoji, avatar_path, accent_color')
+    .eq('status', 'approved')
+    .neq('map_pin_style', 'default');
+  if (error) return [];
+  return (data ?? []) as OrganizerMapPin[];
+}
+
+export async function setPinnedEvent(supabase: SupabaseClient, organizerId: string, eventId: number | null): Promise<void> {
+  const { error } = await supabase.from('organizers').update({ pinned_event_id: eventId }).eq('id', organizerId);
+  if (error) throw new Error(`Pinning failed: ${error.message}`);
 }

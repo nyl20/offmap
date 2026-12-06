@@ -159,3 +159,57 @@
 .sourceLine a:hover {
   color: var(--color-text);
 }
+
+.organizerBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 20px;
+}
+
+.organizerBlock .organizer {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.organizerLink {
+  color: var(--color-text);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--color-border);
+  text-underline-offset: 3px;
+}
+
+.organizerLink:hover {
+  text-decoration-color: currentColor;
+}
+
+.verified {
+  color: var(--color-lavender);
+}
+
+.ctaRow {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.ctaRow > :first-child {
+  flex: 1;
+}
+
+@media (max-width: 480px) {
+  .ctaRow {
+    flex-direction: column;
+  }
+}
+
+.organizerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.organizerBlock .organizer { flex-wrap: wrap; }

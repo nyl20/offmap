@@ -1,0 +1,55 @@
+.button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* Translucent brand accent: purple in dark mode, green in light mode (see
+   --color-more-card in globals.css). Overrides .art's solid elevated
+   background; the blur gives it the same frosted look as the other glassy
+   mint fills. */
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--color-more-card);
+  border: 1.5px solid var(--color-more-card-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--color-text);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+/* Arrow follows the text color in both themes rather than light mode's
+   global --icon-line blue. */
+.tile svg {
+  color: inherit;
+}
+
+.button:hover .tile {
+  transform: scale(1.03);
+  background: var(--color-more-card-hover);
+}
+
+.button:focus-visible .tile {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button:hover .tile {
+    transform: none;
+  }
+}
+
+.text {
+  font-size: 16px;
+  font-weight: 700;
+}

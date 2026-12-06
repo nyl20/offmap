@@ -1,0 +1,234 @@
+.card {
+  position: relative;
+  margin-top: 28px;
+  padding: 28px;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* Soft brand-colored bloom in the top-left corner — decorative only. */
+.glow {
+  position: absolute;
+  inset: -40% auto auto -10%;
+  width: 60%;
+  height: 140%;
+  background: radial-gradient(closest-side, var(--color-mint-soft), transparent);
+  filter: blur(10px);
+  z-index: -1;
+  pointer-events: none;
+}
+
+.top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 24px;
+  align-items: center;
+}
+
+.avatarWrap {
+  position: relative;
+  padding: 4px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 210deg,
+    var(--color-trail-1),
+    var(--color-trail-2),
+    var(--color-trail-3),
+    var(--color-trail-1)
+  );
+}
+
+.avatar {
+  display: block;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid var(--color-bg-card);
+}
+
+.avatarFallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--color-bg-elevated-2), var(--color-bg-sheet));
+  color: var(--color-text);
+  font-size: 38px;
+  font-weight: 800;
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.levelBadge {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-mint);
+  background: var(--color-mint-soft);
+  color: var(--color-text);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.since {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-label-accent);
+}
+
+.name {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.handle {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--color-text-secondary);
+}
+
+.vibes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.vibesLabel {
+  margin-right: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-tertiary);
+}
+
+.tagline {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: start;
+}
+
+.settingsButton,
+.logoutButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.settingsButton {
+  border: none;
+  background: var(--color-mint);
+  backdrop-filter: blur(8px);
+  color: var(--color-on-fill, #fffdf6);
+}
+
+.settingsButton svg {
+  color: inherit;
+}
+
+.logoutButton {
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.logoutButton:hover {
+  border-color: var(--color-coral);
+  color: var(--color-coral);
+}
+
+.logoutButton:hover svg {
+  color: inherit;
+}
+
+.settingsButton:hover {
+  transform: translateY(-1px);
+}
+
+@media (max-width: 760px) {
+  .card {
+    padding: 20px;
+  }
+
+  .top {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+  }
+
+  .actions form {
+    flex: 1;
+  }
+
+  .avatar {
+    width: 68px;
+    height: 68px;
+  }
+
+  .avatarFallback {
+    font-size: 28px;
+  }
+
+  .name {
+    font-size: 26px;
+  }
+}
+
+.publicLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.publicLink:hover {
+  text-decoration: underline;
+}

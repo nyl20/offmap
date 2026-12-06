@@ -1,5 +1,6 @@
 'use client';
 
+import { venuePrimaryCategory } from '@offmap/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MagnifyingGlassIcon, MapPinIcon } from '@phosphor-icons/react/ssr';
 
@@ -54,7 +55,7 @@ function localVenueMatches(query: string, venues: VenueRow[]): GeocodeSuggestion
     sublabel: v.neighborhood ?? undefined,
     lat: v.latitude as number,
     lng: v.longitude as number,
-    categoryId: v.categories[0],
+    categoryId: venuePrimaryCategory(v)?.id ?? v.categories[0],
   }));
 }
 

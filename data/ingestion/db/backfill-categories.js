@@ -39,45 +39,63 @@ async function updateRows(db, table, rows) {
   }
 }
 
+const sameSet = (a, b) => {
+  const A = new Set(a ?? []), B = new Set(b ?? []);
+  return A.size === B.size && [...A].every(x => B.has(x));
+};
+
 /**
- * One-time backfill of `categories`/`sub_categories` for events and venues
- * created before the classification system existed (see scrapers/classify.js
- * and db/funnel.js). Mirrors what funnel.js does for new rows: classify()
- * per event from its own fields, classify() per venue from its name, and
- * union each event's result into the venue it belongs to — the same
- * accumulation upsert_venue performs live as new events arrive.
+ * Re-runs classify() over stored event fields (and, unless eventsOnly,
+ * rebuilds venue categories from name + all their events — the same
+ * accumulation upsert_venue performs live).
  *
- * Safe to re-run — classify() is a pure function, so reruns are idempotent.
+ * DRY RUN unless `commit: true`. The venue pass used to run unconditionally
+ * and overwrite every venue, which silently wiped hand-made fixes (e.g.
+ * 20261120010000_cleanup_craft_shop_miscategorization.sql). It now:
+ *   - only writes rows whose categories actually change;
+ *   - never touches a venue with categories_locked = true (set by a human via
+ *     pipelines/set-venue-category.js or by the reviewed LLM pass in
+ *     pipelines/reclassify-venues.js);
+ *   - refuses to run the venue pass at all if that lock column doesn't exist
+ *     yet, rather than risk overwriting reviewed rows.
+ *
+ * `onlyEmpty` limits the event pass to events that currently have no
+ * categories — the safe way to pick up classifier improvements (e.g. the
+ * MUSIC_GENRE_ALIASES fix for Resident Advisor rows) without reshuffling
+ * every already-categorized event.
  */
-export async function backfillCategories() {
+export async function backfillCategories({ commit = false, eventsOnly = false, onlyEmpty = false } = {}) {
   const db = getDb();
 
-  console.log('[backfill] fetching events…');
-  const events = await fetchAllRows(db, 'events', 'id, venue_id, title, description, category, tags, venues(name)');
-  console.log(`[backfill] ${events.length} events fetched`);
-
-  console.log('[backfill] fetching venues…');
-  const venues = await fetchAllRows(db, 'venues', 'id, name');
-  console.log(`[backfill] ${venues.length} venues fetched`);
-
-  const venueAcc = new Map(venues.map(v => [v.id, { categories: new Set(), subCategories: new Set() }]));
-
-  // Seed each venue's accumulator with its own name — the only signal
-  // venue-only scrapers (museums.js) ever supply.
-  for (const venue of venues) {
-    const { categories, subCategories } = classify({ venue_name: venue.name });
-    const acc = venueAcc.get(venue.id);
-    categories.forEach(c => acc.categories.add(c));
-    subCategories.forEach(s => acc.subCategories.add(s));
+  let venues = [];
+  if (!eventsOnly) {
+    console.log('[backfill] fetching venues…');
+    try {
+      venues = await fetchAllRows(db, 'venues', 'id, name, categories, sub_categories, categories_locked');
+    } catch (err) {
+      throw new Error(`${err.message}\n  The venue pass requires the categories_locked column (supabase/migrations/*_add_venue_category_provenance.sql). Apply it, or pass --events-only.`);
+    }
+    console.log(`[backfill] ${venues.length} venues fetched (${venues.filter(v => v.categories_locked).length} locked, skipped)`);
   }
 
-  const eventUpdates = events.map(event => {
-    const tags = normalizeTags(event.tags);
+  console.log('[backfill] fetching events…');
+  const events = await fetchAllRows(db, 'events', 'id, venue_id, title, description, category, tags, categories, sub_categories, source_name, venues(name)');
+  console.log(`[backfill] ${events.length} events fetched`);
+
+  const venueAcc = new Map(venues.filter(v => !v.categories_locked).map(v => {
+    // Seed each venue's accumulator with its own name — the only signal
+    // venue-only scrapers (museums.js) ever supply.
+    const { categories, subCategories } = classify({ venue_name: v.name });
+    return [v.id, { categories: new Set(categories), subCategories: new Set(subCategories) }];
+  }));
+
+  const eventUpdates = [];
+  for (const event of events) {
     const result = classify({
       title: event.title,
       description: event.description,
       category: event.category,
-      tags,
+      tags: normalizeTags(event.tags),
       venue_name: event.venues?.name,
     });
 
@@ -87,19 +105,38 @@ export async function backfillCategories() {
       result.subCategories.forEach(s => acc.subCategories.add(s));
     }
 
-    return { id: event.id, categories: result.categories, sub_categories: result.subCategories };
-  });
+    if (onlyEmpty && (event.categories?.length || !result.categories.length)) continue;
+    if (sameSet(event.categories, result.categories) && sameSet(event.sub_categories, result.subCategories)) continue;
+    eventUpdates.push({
+      id: event.id, title: event.title, source_name: event.source_name,
+      from: event.categories ?? [], categories: result.categories, sub_categories: result.subCategories,
+    });
+  }
 
-  console.log(`[backfill] writing categories for ${eventUpdates.length} events…`);
-  await updateRows(db, 'events', eventUpdates);
-
-  const venueUpdates = venues.map(v => {
+  const venueUpdates = [];
+  for (const v of venues) {
     const acc = venueAcc.get(v.id);
-    return { id: v.id, categories: [...acc.categories], sub_categories: [...acc.subCategories] };
-  });
+    if (!acc) continue; // locked
+    const categories = [...acc.categories], sub_categories = [...acc.subCategories];
+    if (sameSet(v.categories, categories) && sameSet(v.sub_categories, sub_categories)) continue;
+    venueUpdates.push({ id: v.id, title: v.name, from: v.categories ?? [], categories, sub_categories });
+  }
 
-  console.log(`[backfill] writing categories for ${venueUpdates.length} venues…`);
-  await updateRows(db, 'venues', venueUpdates);
+  const bySource = {};
+  eventUpdates.forEach(e => { bySource[e.source_name] = (bySource[e.source_name] ?? 0) + 1; });
+  console.log(`[backfill] ${eventUpdates.length} events would change`, bySource);
+  eventUpdates.slice(0, 15).forEach(e => console.log(`  event [${e.id}] ${e.title.slice(0, 60)}: [${e.from.join(', ')}] → [${e.categories.join(', ')}]`));
+  if (!eventsOnly) {
+    console.log(`[backfill] ${venueUpdates.length} venues would change`);
+    venueUpdates.slice(0, 15).forEach(v => console.log(`  venue [${v.id}] ${v.title}: [${v.from.join(', ')}] → [${v.categories.join(', ')}]`));
+  }
 
-  return { eventsUpdated: eventUpdates.length, venuesUpdated: venueUpdates.length };
+  if (!commit) {
+    console.log('[backfill] dry run — nothing written. Re-run with --commit to apply.');
+    return { eventsUpdated: 0, venuesUpdated: 0, eventsPending: eventUpdates.length, venuesPending: venueUpdates.length };
+  }
+
+  await updateRows(db, 'events', eventUpdates);
+  if (!eventsOnly) await updateRows(db, 'venues', venueUpdates);
+  return { eventsUpdated: eventUpdates.length, venuesUpdated: eventsOnly ? 0 : venueUpdates.length };
 }
