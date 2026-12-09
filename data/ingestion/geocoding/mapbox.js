@@ -50,6 +50,43 @@ function matchedVenueIdentity(address, queryTokens) {
 // already a real street address.
 const LOOKS_LIKE_STREET_ADDRESS = /^\s*\d/;
 
+// Two-letter state at the end of an address ("…, Detroit, MI 48219, USA").
+function statedRegion(address) {
+  const m = /,\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?\s*(?:,\s*(?:USA|US|United States))?\s*$/.exec(String(address ?? ''));
+  return m ? m[1] : null;
+}
+
+// NYC borough named as its own comma segment ("…, Brooklyn, NY"). Queens
+// mailing towns (Astoria, Flushing, LIC) aren't boroughs and aren't checked.
+// Bare "New York" isn't either: people write it for every borough.
+const BOROUGH_RE = /,\s*(?:the\s+)?(brooklyn|queens|bronx|staten island|manhattan)\s*(?=,|$)/gi;
+export function statedBorough(address) {
+  const hits = [...String(address ?? '').matchAll(BOROUGH_RE)];
+  return hits.length ? hits[hits.length - 1][1].toLowerCase() : null;
+}
+
+// Borough of an NYC ZIP, for results whose context has no locality.
+export function boroughOfZip(zip) {
+  const z = Number(String(zip ?? '').slice(0, 5));
+  if (z >= 10001 && z <= 10282) return 'manhattan';
+  if (z >= 10301 && z <= 10314) return 'staten island';
+  if (z >= 10451 && z <= 10475) return 'bronx';
+  if (z >= 11201 && z <= 11256) return 'brooklyn';
+  if ((z >= 11001 && z <= 11109) || (z >= 11351 && z <= 11697)) return 'queens';
+  return null;
+}
+
+// Borough of a v5 result: NYC's `place` is always "New York", the borough is
+// the `locality` context ("The Bronx" → "bronx").
+function resultBorough(feature) {
+  const ctx = feature.context ?? [];
+  const locality = ctx.find(c => c.id.startsWith('locality.'))?.text
+    ?? (feature.place_type?.includes('locality') ? feature.text : null);
+  const fromLocality = locality?.toLowerCase().replace(/^the\s+/, '');
+  if (['brooklyn', 'queens', 'bronx', 'staten island', 'manhattan'].includes(fromLocality)) return fromLocality;
+  return boroughOfZip(ctx.find(c => c.id.startsWith('postcode.'))?.text);
+}
+
 /**
  * Builds a safe geocode query from a venue name and a location string of
  * unknown specificity — used by any caller that has both a name and a
@@ -110,6 +147,21 @@ export async function geocodeAddress(address, token, marketSlug) {
 
   // Defense in depth in case a result still slips outside the sanity bounds.
   if (!inBbox(latitude, longitude, geocodeBbox)) return null;
+
+  // An address that names its state must land in that state: inside the
+  // NYC bbox "17340 Lahser Rd, Detroit, MI" otherwise matched a Lahser Road
+  // in New York (a venue filed under the wrong market, 2026-12-06).
+  const wantedState = statedRegion(address);
+  const gotState = feature.context?.find(c => c.id.startsWith('region.'))?.short_code?.split('-').pop()?.toUpperCase();
+  if (wantedState && gotState && wantedState !== gotState) return null;
+
+  // Same for an NYC borough. Numbered streets repeat across boroughs, so
+  // "43rd Street at 7th Avenue, Brooklyn" (Sunset Park) matched Long Island
+  // City and "Vermont St & Linden Blvd, Brooklyn" matched Whitestone
+  // (2026-12-07). Failing honestly beats a pin in the wrong borough.
+  const wantedBorough = statedBorough(address);
+  const gotBorough = wantedBorough ? resultBorough(feature) : null;
+  if (wantedBorough && gotBorough && wantedBorough !== gotBorough) return null;
 
   // Mapbox returns relevance 0–1 as its confidence proxy
   const confidence = feature.relevance ?? null;
@@ -326,6 +378,88 @@ async function reverseGeocodeAddressDetails(lng, lat, token) {
   const postalCode = feature.context?.find(c => c.id.startsWith('postcode.'))?.text ?? null;
 
   return { addressLine, city, postalCode };
+}
+
+function contextOf(feature) {
+  const ctx = {};
+  for (const c of feature?.context ?? []) {
+    const kind = c.id.split('.')[0];
+    ctx[kind] = c.text;
+    if (kind === 'region' && c.short_code) ctx.regionCode = c.short_code.split('-').pop();
+    if (kind === 'country' && c.short_code) ctx.countryCode = c.short_code.toUpperCase();
+  }
+  return ctx;
+}
+
+/**
+ * Reverse-geocode a point to its nearest street address with the full
+ * administrative context. Unlike reverseGeocodeAddressDetails above, also
+ * returns where that address point actually is (`center`) so a caller can
+ * reject one that's too far from the venue to be its own address, and the
+ * locality/neighborhood levels — in NYC Mapbox's `place` is always
+ * "New York" and the borough only appears as `locality`.
+ *
+ * Returns { center: [lng, lat], addressLine, place, locality, neighborhood,
+ * district, regionCode, postcode, countryCode } or null.
+ */
+export async function reverseGeocodeContext(lng, lat, token) {
+  const url = `${MAPBOX_GEOCODING_URL}/${lng},${lat}.json?access_token=${token}&types=address&limit=1`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Mapbox reverse geocode error ${res.status}`);
+  const data = await res.json();
+  const feature = data.features?.[0];
+  if (!feature) return null;
+  const ctx = contextOf(feature);
+  return {
+    center: feature.center,
+    addressLine: [feature.address, feature.text].filter(Boolean).join(' ') || null,
+    place: ctx.place ?? null,
+    locality: ctx.locality ?? null,
+    neighborhood: ctx.neighborhood ?? null,
+    district: ctx.district ?? null,
+    regionCode: ctx.regionCode ?? null,
+    postcode: ctx.postcode ?? null,
+    countryCode: ctx.countryCode ?? null,
+  };
+}
+
+/**
+ * Search places by name inside a market's geocode bbox — for venues whose
+ * stored address is too vague to geocode ("Detroit, MI") and whose pin is
+ * therefore a city centroid. Uses the Search Box API (/search/searchbox/v1/
+ * forward): the Geocoding v5 endpoint above returns no POIs for this account
+ * (verified 2026-12-06 — "Icahn Stadium" types=poi → 0 results, Search Box →
+ * "10 Central Rd"). Returns up to 5 candidates [{ name, center: [lng, lat],
+ * addressLine, place, locality, neighborhood, regionCode, postcode }]; the
+ * caller must check the name actually matches.
+ */
+export async function searchPoiByName(name, marketSlug, token) {
+  const market = getMarket(marketSlug);
+  if (!market) throw new Error(`searchPoiByName: unknown market "${marketSlug}"`);
+  const { geocodeBbox, geocodeProximity } = market;
+  const bbox = `${geocodeBbox.minLng},${geocodeBbox.minLat},${geocodeBbox.maxLng},${geocodeBbox.maxLat}`;
+  const url = `https://api.mapbox.com/search/searchbox/v1/forward?q=${encodeURIComponent(name)}&access_token=${token}`
+    + `&limit=5&types=poi&country=US&bbox=${bbox}&proximity=${geocodeProximity[0]},${geocodeProximity[1]}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Mapbox Search Box error ${res.status}`);
+  const data = await res.json();
+  return (data.features ?? [])
+    .filter(f => inBbox(f.geometry.coordinates[1], f.geometry.coordinates[0], geocodeBbox))
+    .map(f => {
+      const p = f.properties ?? {};
+      const c = p.context ?? {};
+      const street = p.address ?? c.address?.name ?? null;
+      return {
+        name: p.name,
+        center: f.geometry.coordinates,
+        addressLine: street && /^\d/.test(street) ? street : null,
+        place: c.place?.name ?? null,
+        locality: c.locality?.name ?? null,
+        neighborhood: c.neighborhood?.name ?? null,
+        regionCode: c.region?.region_code ?? null,
+        postcode: c.postcode?.name ?? null,
+      };
+    });
 }
 
 /**

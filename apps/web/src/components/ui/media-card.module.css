@@ -70,3 +70,42 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Venue line under an event/exhibit card. Lives outside .cardLink (links
+   can't nest) so it can link to the venue on its own — see EventCard. */
+.venueLine {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 4px;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.venueName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+a.venueLine:hover .venueName,
+a.venueLine:focus-visible .venueName {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  color: var(--color-text);
+}
+
+.venueMore {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+/* "· 3 happening" on a place card: events/exhibits on now or upcoming. */
+.happeningCount {
+  font-weight: 700;
+  color: var(--color-text);
+}

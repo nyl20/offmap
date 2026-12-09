@@ -8,8 +8,9 @@ import { MARKET_SLUGS, MARKETS } from '@offmap/shared';
 import { useMarket } from '@/lib/market-context';
 import styles from './market-switcher.module.css';
 
-// The header's "in {market}" label, made clickable — the one way a user
-// switches markets (manual, localStorage-persisted; no geolocation). Lives
+// The header's "in {market}" label, made clickable — the way a user
+// switches markets in the moment (localStorage-persisted; no geolocation).
+// A signed-in user's default city (account settings) wins on the next load. Lives
 // next to the OFFMAP logo, not inside its <Link>, so this button and the
 // logo's navigation don't nest (a <button> inside an <a> is invalid HTML
 // and would fire both on click).

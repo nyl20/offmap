@@ -84,7 +84,11 @@ const HARD_RULES = [
 // "vintage clothing pop-up" hits both Fashion and Shopping).
 const RULES = [
   // Music
-  { test: /\b(concert|gig|live music|open mic|karaoke night|dj set|album release|listening party|jam session)\b/, categories: ['Music'], subCategories: ['Live Music'] },
+  { test: /\b(concert|gig|live music|karaoke night|dj set|album release|listening party|jam session)\b/, categories: ['Music'], subCategories: ['Live Music'] },
+  // A bare "open mic" is a music night by default, but not a poetry/
+  // literary or stand-up one (common at bookstores and comedy clubs — those
+  // are caught by the Spoken Word / Comedy rules below).
+  { test: /^(?![\s\S]*\b(poetry|poems?|poets?|writers?|writing|writes|literary|readings?|comedy|comedians?|stand-?up)\b)[\s\S]*\bopen mic\b/, categories: ['Music'], subCategories: ['Live Music'] },
   { test: /\bmusic festival\b/, categories: ['Music'], subCategories: ['Festival'] },
   { test: /\b(djs?|b2b|all night long)\b/, categories: ['Music'], subCategories: ['DJ Set'] },
 
@@ -113,6 +117,7 @@ const RULES = [
   { test: /\b(ballet|opera|dance performance)\b/, categories: ['Arts & Performance'], subCategories: ['Dance'] },
   { test: /\b(burlesque|cabaret)\b/, categories: ['Arts & Performance'], subCategories: ['Burlesque'] },
   { test: /\b(poetry slam|spoken word)\b/, categories: ['Arts & Performance'], subCategories: ['Spoken Word'] },
+  { test: /\b(poetry|poets?|writers?|writing|literary|readings?) open mic\b|\bopen mic\b[^.]{0,60}\b(poetry|poets?|writers?|writing|literary|readings?)\b|\b(writing|poetry) workshop\b[^.]{0,80}\bopen mic\b/, categories: ['Arts & Performance'], subCategories: ['Spoken Word'] },
   { test: /\b(film screening|movie night|short film)\b/, categories: ['Arts & Performance'], subCategories: ['Film'] },
   { test: /\bdocumentary(?:ies)?\b/, categories: ['Arts & Performance'], subCategories: ['Film'] },
   { test: /\bfilm festival\b/, categories: ['Arts & Performance'], subCategories: ['Film'] },
@@ -136,6 +141,8 @@ const RULES = [
   { test: /\b(volunteer|volunteering)\b/, categories: ['Community & Culture'], subCategories: ['Volunteering'] },
   { test: /\b(cultural festival|heritage festival|heritage month)\b/, categories: ['Community & Culture'], subCategories: ['Cultural Festival'] },
   { test: /\b(parade|block party)\b/, categories: ['Community & Culture'], subCategories: ['Parade'] },
+  { test: /\b(fundraiser|benefit (night|reading|concert|event|party))\b/, categories: ['Community & Culture'], subCategories: ['Fundraiser'] },
+  { test: /\b(holiday party|anniversary (party|celebration)|(store|shop|bookstore)'?s? (birthday|anniversary))\b/, categories: ['Community & Culture'], subCategories: ['Celebration'] },
   // `civic(?!\s+club)`: Bossa Nova Civic Club is a Bushwick nightclub, and
   // its name rode along in every event's classification text.
   { test: /\b(town hall|community meeting|civic(?!\s+club))\b/, categories: ['Community & Culture'], subCategories: ['Civic'] },
@@ -147,6 +154,9 @@ const RULES = [
   // only counts when nothing more specific claimed the event.
   { test: /\b(workshop|seminar)\b/, categories: ['Talks & Education'], subCategories: ['Workshop'], unless: ['Arts & Crafts'] },
   { test: /\b(book club|author talk|book signing)\b/, categories: ['Talks & Education'], subCategories: ['Book Club'] },
+  // Bookstore author programming (scrapers/genericurl via
+  // config/bookstore-sources.json): launches, readings, conversations.
+  { test: /\b(book launch|launch (party|event|celebration) for|author (event|reading|signing|conversation)|in conversation with|book (talk|reading|discussion|event)|poetry reading|reading (and|&) (signing|conversation|q ?& ?a|discussion)|reads from (her|his|their) (new )?(book|novel|memoir|collection)|(magazine|issue|zine|anthology) launch|poetry (circle|night|series|salon))\b|\b(reading|launch|signing) ?[|:]/, categories: ['Talks & Education'], subCategories: ['Author Event'] },
   { test: /\b(walking tour|guided tour|history tour)\b/, categories: ['Talks & Education'], subCategories: ['Tour'] },
 
   // Wellness — Active
@@ -160,7 +170,7 @@ const RULES = [
   { test: /\bdesigner pop-?up\b/, categories: ['Fashion'], subCategories: ['Designer Pop-Up'] },
 
   // Shopping
-  { test: /\b(pop-?up shop|vendor market|flea market|bazaar|maker'?s market|night market|holiday market)\b/, categories: ['Shopping'], subCategories: ['Market'] },
+  { test: /\b(pop-?up shops?|vendor markets?|flea markets?|bazaars?|maker'?s markets?|night markets?|holiday markets?|(vinyl|record|artists?'?|makers?'?|zine|book) pop-?ups?|record fairs?)\b/, categories: ['Shopping'], subCategories: ['Market'] },
 ];
 
 function buildClassificationText({ title, description, category, tags, venue_name } = {}) {

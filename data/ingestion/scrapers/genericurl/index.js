@@ -12,6 +12,7 @@
 import { getDb } from '../../db/supabase.js';
 import { getActiveSources, recordSourceCheck, recomputeSourceHealth } from '../../db/eventSources.js';
 import { processSource } from './pipeline.js';
+import { loadVenueIndex, resolveVenue, streetKey } from '../lib/venueResolve.js';
 
 export const name = 'genericurl';
 export const envKey = null;
@@ -62,12 +63,22 @@ function toEventRow(row, source) {
     confidence_score:   row.confidence_score ?? null,
     // A source pinned to a known venue (event_sources.venue_id) had its
     // first extraction reviewed by a person before it was activated
-    // (pipelines/seed-art-sources.js, or a manual candidate → active
+    // (pipelines/seed-sources.js, or a manual candidate → active
     // promotion), so its rows clear at a lower bar — a museum's events page
     // often lists no per-item description, which alone costs 0.1.
+    //
+    // An event row that borrowed the pinned venue's name for a different
+    // street address (exhibitionRows.js applyPinnedVenue) may be an
+    // off-site event filed under the wrong place — a person checks it.
+    // Exhibitions keep the old behavior (multi-site galleries).
     review_status:      row.review_status ?? (
-      (row.confidence_score ?? 0) >= (source.venue_id ? 0.5 : 0.7) ? 'candidate' : 'needs_review'
+      row.pinned_name_borrowed && (row.event_kind ?? 'event') === 'event' ? 'needs_review'
+        : (row.confidence_score ?? 0) >= (source.venue_id ? 0.5 : 0.7) ? 'candidate' : 'needs_review'
     ),
+    // Source-level category fallback (event_sources.fallback_category_hints,
+    // e.g. ['Talks & Education'] for bookstores) — only used by classify()
+    // when no specific rule matched the event itself.
+    fallback_category_hints: source.fallback_category_hints ?? [],
   };
 }
 
@@ -99,6 +110,42 @@ export async function loadPinnedVenues(db, sources) {
   return byId;
 }
 
+// Attaches an event row held somewhere other than its source's pinned
+// venue to a venue we already have, instead of letting upsert_venue (exact
+// name + address match only) create a near-duplicate pin:
+//   1. same street address AND a shared distinctive name word
+//      (venueResolve.js resolveVenue — GalleriesNow's rule): a branch the
+//      page names its own way ("McNally Jackson Seaport" → our "McNally
+//      Jackson Booksellers" at 4 Fulton Street), or an off-site host we know;
+//   2. otherwise, a row that only borrowed the pinned venue's name
+//      (exhibitionRows.js applyPinnedVenue → pinned_name_borrowed) takes the
+//      one venue we have at that address, if there is exactly one.
+//   3. otherwise a borrowed name is replaced by the street address itself
+//      ("157 Montague St") — the event really is there, just not at the
+//      bookstore; a bare-address venue is a host-only pin, so the event
+//      still shows without the bookstore appearing at the wrong address
+//      (borrowing the name created a "Cafe con Libros" at 157 Montague St).
+// Exhibitions are left alone (multi-site galleries).
+export function needsVenueResolution(row, pinnedVenue) {
+  if ((row.event_kind ?? 'event') !== 'event') return false;
+  const key = streetKey(row.venue_address);
+  if (!key) return false;
+  return !pinnedVenue?.address || key !== streetKey(pinnedVenue.address);
+}
+
+export function resolveRowVenue(row, index, pinnedVenue = null) {
+  if (!index || !needsVenueResolution(row, pinnedVenue)) return row;
+  const { pinned_name_borrowed: borrowed, ...rest } = row;
+  const known = resolveVenue(index, row.venue_name, row.venue_address);
+  if (known) return { ...rest, venue_name: known.name, venue_address: known.address };
+  if (borrowed) {
+    const here = index.get(streetKey(row.venue_address)) ?? [];
+    if (here.length === 1) return { ...rest, venue_name: here[0].name, venue_address: here[0].address };
+    return { ...rest, venue_name: String(row.venue_address).split(',')[0].trim() };
+  }
+  return row;
+}
+
 export async function fetchEvents() {
   const db = getDb();
   const allSources = await getActiveSources(db);
@@ -110,6 +157,16 @@ export async function fetchEvents() {
     + (allSources.length > sources.length ? ` (${allSources.length - sources.length} not due yet — min_recheck_hours)` : ''));
 
   const rows = [];
+  const venueIndexes = new Map(); // market -> street-key index, loaded on first use
+  const venueIndexFor = async market => {
+    if (!venueIndexes.has(market)) {
+      venueIndexes.set(market, await loadVenueIndex(db, market).catch(err => {
+        console.warn(`[genericurl] venue index for ${market} failed: ${err.message}`);
+        return null;
+      }));
+    }
+    return venueIndexes.get(market);
+  };
   for (const source of sources) {
     let result;
     try {
@@ -150,7 +207,11 @@ export async function fetchEvents() {
     }
 
     console.log(`[genericurl] ${source.url}: ${result.status} via ${result.detectionTier} — ${result.rows.length} row(s)`);
-    for (const row of result.rows) rows.push(toEventRow(row, { ...source, platform: result.platform ?? source.platform }));
+    const pinned = venues.get(source.venue_id) ?? null;
+    const index = result.rows.some(r => needsVenueResolution(r, pinned)) ? await venueIndexFor(source.market ?? 'nyc') : null;
+    for (const row of result.rows) {
+      rows.push(toEventRow(resolveRowVenue(row, index, pinned), { ...source, platform: result.platform ?? source.platform }));
+    }
   }
 
   try {

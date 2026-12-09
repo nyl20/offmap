@@ -1,0 +1,28 @@
+{
+  "_comment": "Hand-curated independent-bookstore events pages for the genericurl pipeline (pipelines/seed-sources.js, npm run seed-bookstore-sources). Same entry shape as art-sources.json; a store with no venue row gives `venue: {name, address}` instead of venue_id (created on --commit). render: headless = Apify, re-rendered every 72h — Bookmanager and Square Online sites are JavaScript-only shells. Literati's own site is Cloudflare-walled, so its Eventbrite organizer page (where it tickets every event) is used instead. The Detroit Literary Calendar is a community-run public Google Calendar of readings, open mics and workshops across Metro Detroit, read through its iCal feed (adapters/googleCalendar.js). Every source falls back to Talks & Education when classify.js finds nothing more specific. URLs checked live 2026-12-06. Left out: Greenlight, Word, Strand, Center for Fiction (Cloudflare challenge that the Apify render could not pass, and no Eventbrite organizer page); The Lit Bar, Bluestockings, Topos (rendered pages listed no dated events on 2026-12-06 — retry later); Housing Works (events page is charity galas); Bookbound (domain now redirects elsewhere); Pages Bookshop and Book Suey (no events page); Booksweet (posts events as monthly blog posts; its Events Calendar plugin is empty); Black Stone (venue has no street address); Detroit Book City and 192 Books (unreachable).",
+  "defaults": {
+    "headless_recheck_hours": 72,
+    "fallback_category_hints": [
+      "Talks & Education"
+    ]
+  },
+  "sources": [
+    { "url": "https://www.therabbitbooksandbar.com/events/", "kind": "events", "render": "http", "market": "nyc", "venue_id": 21232, "label": "The Rabbit Books and Bar" },
+    { "url": "https://www.cafeconlibrosbk.com/events", "kind": "events", "render": "http", "market": "nyc", "venue_id": 5941, "label": "Cafe con Libros" },
+    { "url": "https://yuandmebooks.com/pages/events-at-yu-me-books", "kind": "events", "render": "http", "market": "nyc", "venue_id": 6715, "label": "Yu & Me Books" },
+    { "url": "https://powerhousearena.com/events/", "kind": "events", "render": "http", "market": "nyc", "venue_id": 5779, "label": "powerHouse Arena" },
+    { "url": "https://www.loftypigeonbooks.com/events", "kind": "events", "render": "http", "market": "nyc", "venue_id": 5510, "label": "Lofty Pigeon Books" },
+    { "url": "https://www.rizzolibookstore.com/upcoming-events", "kind": "events", "render": "http", "market": "nyc", "venue_id": 5828, "label": "Rizzoli Bookstore" },
+    { "url": "https://www.sistersuptownbookstore.com/", "kind": "events", "render": "http", "market": "nyc", "venue_id": 5686, "label": "Sisters Uptown Bookstore" },
+    { "url": "https://www.booksaremagic.net/events", "kind": "events", "render": "headless", "market": "nyc", "venue_id": 5929, "label": "Books Are Magic" },
+    { "url": "https://www.communitybookstore.net/events", "kind": "events", "render": "headless", "market": "nyc", "venue_id": null, "label": "Community Bookstore", "venue": { "name": "Community Bookstore", "address": "143 7th Avenue, Brooklyn, NY 11215" }
+    },
+    { "url": "https://www.bookclubbar.com/events", "kind": "events", "render": "headless", "market": "nyc", "venue_id": 6474, "label": "Book Club Bar" },
+    { "url": "https://www.astoriabookshop.com/events", "kind": "events", "render": "headless", "market": "nyc", "venue_id": 4578, "label": "Astoria Bookshop" },
+    { "url": "https://www.mcnallyjackson.com/events", "kind": "events", "render": "headless", "market": "nyc", "venue_id": 4791, "label": "McNally Jackson" },
+    { "url": "https://www.milmundosbooks.com/events", "kind": "events", "render": "headless", "market": "nyc", "venue_id": 6271, "label": "Mil Mundos Books" },
+    { "url": "https://www.sourcebooksellers.com/events", "kind": "events", "render": "http", "market": "metro-detroit", "venue_id": 51105, "label": "Source Booksellers" },
+    { "url": "https://www.eventbrite.com/o/literati-bookstore-17570984901", "kind": "events", "render": "http", "market": "metro-detroit", "venue_id": 51124, "label": "Literati Bookstore (Eventbrite organizer page)" },
+    { "url": "https://elijahsparkman.com/detroit-literary-calendar/", "kind": "events", "render": "http", "market": "metro-detroit", "venue_id": null, "label": "A Detroit Literary Calendar (public Google Calendar)" }
+  ]
+}

@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlassIcon } from '@phosphor-icons/react/ssr';
 
-import { getExhibitionsOnView, getUpcomingEvents, getVenues } from '@offmap/db';
+import { getExhibitionsOnView, getUpcomingEvents, getVenues, searchEvents, searchVenues } from '@offmap/db';
 import type { VenueRow } from '@offmap/db';
-import { DEFAULT_MARKET_SLUG, getCategoryMeta, toOffmapEvent, type OffmapCategory, type OffmapEvent } from '@offmap/shared';
+import { DEFAULT_MARKET_SLUG, expandQuery, getCategoryMeta, toOffmapEvent, type OffmapCategory, type OffmapEvent } from '@offmap/shared';
 
 import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { getBrowserSupabase } from '@/lib/supabase/client';
@@ -80,25 +80,36 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
   });
   const [drilldownLoading, setDrilldownLoading] = useState(false);
 
+  // Each keystroke (debounced) starts a search; only the latest may write,
+  // so a slow response for "jaz" can't replace the results for "jazz".
+  const searchSeqRef = useRef(0);
+
   async function handleSearch(term: string) {
+    const seq = ++searchSeqRef.current;
     setSearchTerm(term);
     if (!term.trim()) {
       setSearchResults(null);
+      setSearching(false);
       return;
     }
     setSearching(true);
     try {
       const supabase = getBrowserSupabase();
+      // expandQuery handles plurals, synonyms and descriptions ("old
+      // clothes" → thrift shops) — see packages/shared/src/search.ts.
+      const query = expandQuery(term);
       const [eventRows, places] = await Promise.all([
-        getUpcomingEvents(supabase, { search: term, limit: SEARCH_LIMIT, market }),
-        getVenues(supabase, { search: term, onlyGeocoded: false, limit: SEARCH_LIMIT, market }),
+        searchEvents(supabase, query, { limit: SEARCH_LIMIT, market }),
+        searchVenues(supabase, query, { limit: SEARCH_LIMIT, market }),
       ]);
+      if (seq !== searchSeqRef.current) return;
       setSearchResults({ events: eventRows.map(toOffmapEvent), places });
     } catch (err) {
+      if (seq !== searchSeqRef.current) return;
       console.error('search failed', err);
       setSearchResults({ events: [], places: [] });
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) setSearching(false);
     }
   }
 

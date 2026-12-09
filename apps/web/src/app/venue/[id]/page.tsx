@@ -3,7 +3,15 @@ import { notFound } from 'next/navigation';
 import { ClockIcon, MapPinIcon, PhoneIcon } from '@phosphor-icons/react/ssr';
 
 import { getDuplicateVenueIds, getEventsByVenueIds, getVenueById } from '@offmap/db';
-import { buildDirectionsUrl, isOnView, resolveDisplayImageUrl, splitVenueHoursRows, toOffmapEvent, venuePrimaryCategory } from '@offmap/shared';
+import {
+  buildDirectionsUrl,
+  isOnView,
+  resolveDisplayImageUrl,
+  splitVenueHoursRows,
+  toOffmapEvent,
+  venuePrimaryCategory,
+  venueRowHasPage,
+} from '@offmap/shared';
 
 import { ActionButtons } from '@/components/detail/action-buttons';
 import { DetailHero } from '@/components/detail/detail-hero';
@@ -27,7 +35,11 @@ type PageProps = { params: Promise<{ id: string }> };
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const venue = await getVenueById(await getServerSupabase(), id);
-  if (!venue || !venue.is_permanent) return { title: 'Spot not found — OFFMAP' };
+  if (!venue || !venueRowHasPage(venue)) return { title: 'Spot not found — OFFMAP' };
+  const isPlace = venue.is_permanent && !venue.is_host_only;
+  // A host location's page is only a list of what's on there right now —
+  // not something search engines should index as a destination.
+  if (!isPlace) return { title: `Events at ${venue.name} — OFFMAP`, robots: { index: false } };
   return { title: `${venue.name} — OFFMAP`, description: venue.description ?? undefined };
 }
 
@@ -35,9 +47,14 @@ export default async function VenueDetailPage({ params }: PageProps) {
   const { id } = await params;
   const supabase = await getServerSupabase();
   const venue = await getVenueById(supabase, id);
-  // A venue that only exists because of a one-off event has no standalone
-  // page — it's only ever shown as that event's location (see event/[id]).
-  if (!venue || !venue.is_permanent) notFound();
+  // Two modes (see venueHasPage in @offmap/shared):
+  //  - Place (permanent, not host-only): the full page below.
+  //  - Host location (a café hosting a book club, a library branch, a rec
+  //    center): only while something is on there — a light "event location"
+  //    page listing it, with no reviews/photos/save, so it doesn't read as a
+  //    destination. With nothing on, it has no page at all.
+  if (!venue || !venueRowHasPage(venue)) notFound();
+  const isPlace = venue.is_permanent && !venue.is_host_only;
 
   // Events may be scraped against a different (duplicate) venues row for
   // this same real-world place than the one search/this page resolved to —
@@ -59,6 +76,72 @@ export default async function VenueDetailPage({ params }: PageProps) {
   const hoursRows = splitVenueHoursRows(venue.venue_opening_hours);
   const directionsUrl = buildDirectionsUrl(venue.address);
   const displayImageUrl = resolveDisplayImageUrl(venue, process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
+
+  const rails = (
+    <>
+      {onViewEvents.length > 0 ? (
+        <div className={railStyles.rowSection}>
+          <div className={railStyles.rowHead}>
+            <h3 className={railStyles.rowTitle}>On view now</h3>
+          </div>
+          <div className={railStyles.rail}>
+            {onViewEvents.map((event) => (
+              <EventCard key={event.id} event={event} hideVenue />
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {upcomingEvents.length > 0 ? (
+        <div className={railStyles.rowSection}>
+          <div className={railStyles.rowHead}>
+            <h3 className={railStyles.rowTitle}>Upcoming events here</h3>
+          </div>
+          <div className={railStyles.rail}>
+            {upcomingEvents.map((event) => (
+              <EventCard key={event.id} event={event} hideVenue />
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (!isPlace) {
+    return (
+      <main className={`container ${styles.page}`}>
+        <div className={styles.body}>
+          <div className={styles.layout}>
+            <div className={styles.main}>
+              <Pill accent={accent}>Event location</Pill>
+              <h1 className={styles.title}>{venue.name}</h1>
+
+              <div className={styles.venueRow}>
+                <MapPinIcon weight="regular" size={15} />
+                <span>
+                  {venue.address}
+                  {venue.neighborhood ? ` · ${venue.neighborhood}` : ''}
+                </span>
+              </div>
+
+              {rails}
+            </div>
+
+            <aside className={styles.side}>
+              <DetailPanel label="Location" icon={<MapPinIcon weight="regular" size={14} />}>
+                <p className={styles.panelAddress}>
+                  {venue.address}
+                  {venue.neighborhood ? <span>{venue.neighborhood}</span> : null}
+                </p>
+              </DetailPanel>
+
+              <ActionButtons websiteUrl={null} directionsUrl={directionsUrl} />
+            </aside>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className={`container ${styles.page}`}>
@@ -106,31 +189,7 @@ export default async function VenueDetailPage({ params }: PageProps) {
               </div>
             ) : null}
 
-            {onViewEvents.length > 0 ? (
-              <div className={railStyles.rowSection}>
-                <div className={railStyles.rowHead}>
-                  <h3 className={railStyles.rowTitle}>On view now</h3>
-                </div>
-                <div className={railStyles.rail}>
-                  {onViewEvents.map((event) => (
-                    <EventCard key={event.id} event={event} />
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {upcomingEvents.length > 0 ? (
-              <div className={railStyles.rowSection}>
-                <div className={railStyles.rowHead}>
-                  <h3 className={railStyles.rowTitle}>Upcoming events here</h3>
-                </div>
-                <div className={railStyles.rail}>
-                  {upcomingEvents.map((event) => (
-                    <EventCard key={event.id} event={event} />
-                  ))}
-                </div>
-              </div>
-            ) : null}
+            {rails}
 
             <ReviewsSection kind="venue" id={venue.id} />
             <PhotoGallery kind="venue" id={venue.id} name={venue.name} />

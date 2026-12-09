@@ -44,7 +44,12 @@ export function PlaceCard({ venue, onFavoriteChange }: PlaceCardProps) {
           <span className={styles.badge}>{category?.shortLabel ?? 'Spot'}</span>
         </div>
         <p className={styles.title}>{venue.name}</p>
-        <span className={styles.meta}>{venue.neighborhood ?? venue.address}</span>
+        <span className={styles.meta}>
+          {venue.neighborhood ?? venue.address}
+          {venue.live_event_count > 0 ? (
+            <span className={styles.happeningCount}> · {venue.live_event_count} happening</span>
+          ) : null}
+        </span>
       </Link>
       <FavoriteButton kind="venue" id={venue.id} onChange={onFavoriteChange} />
       <BeenButton kind="venue" id={venue.id} />

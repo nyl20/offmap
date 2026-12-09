@@ -22,9 +22,16 @@ export function findAddressInText(text) {
   return match ? match[0].replace(/\s+/g, ' ').trim() : null;
 }
 
+// Page-title segments that name the page, not the place ("Events | Book Club
+// Bar" put "Events" on every row of a bookstore with no venue row yet).
+const GENERIC_TITLE_RE = /^(home|events?|upcoming events?|event calendar|calendar|what'?s on|programs?|shop|store|welcome|about( us)?|contact( us)?)$/i;
+
 export function findSiteNameFromTitle(html) {
+  const ogSiteName = html.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i)
+    ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:site_name["']/i);
+  if (ogSiteName && !GENERIC_TITLE_RE.test(ogSiteName[1].trim())) return ogSiteName[1].trim();
   const match = html.match(/<title>([^<]+)<\/title>/i);
   if (!match) return null;
-  const name = match[1].split(/[|\-–—]/)[0].trim();
+  const name = match[1].split(/\s[|\-–—]\s|[|–—]/).map(p => p.trim()).find(p => p && !GENERIC_TITLE_RE.test(p));
   return name || null;
 }

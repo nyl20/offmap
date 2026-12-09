@@ -3,15 +3,17 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowSquareOutIcon, CalendarBlankIcon, MapPinIcon, SealCheckIcon, TicketIcon } from '@phosphor-icons/react/ssr';
 
-import { getEventById, getEventCohosts, getOrganizerById } from '@offmap/db';
+import { getDuplicateVenueIds, getEventById, getEventCohosts, getEventsByVenueIds, getOrganizerById } from '@offmap/db';
 import {
   buildDirectionsUrl,
+  eventCardLinksVenue,
   formatEventDateTime,
   formatPrice,
   getEventCtaLabel,
   getPosterAspect,
   ORGANIZER_SOURCE_NAME,
   organizerSocialLinks,
+  otherEventsAtVenue,
   resolveDisplayImageUrl,
   toOffmapEvent,
 } from '@offmap/shared';
@@ -23,6 +25,7 @@ import { TrackEventView, TrackedLinkButton } from '@/components/detail/track-eve
 import { FollowButton } from '@/components/organizer/follow-button';
 import { MusicPlayer } from '@/components/organizer/music-player';
 import { SocialLinks } from '@/components/organizer/social-links';
+import { EventCard } from '@/components/home/event-card';
 import { AddPhotoButton } from '@/components/reviews/add-photo-button';
 import { PhotoGallery } from '@/components/reviews/photo-gallery';
 import { ReviewsSection } from '@/components/reviews/reviews-section';
@@ -32,6 +35,10 @@ import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
 
 import styles from './page.module.css';
+import railStyles from '@/components/ui/card-rail.module.css';
+
+// How many other events/exhibits the "More at {venue}" rail shows.
+const MORE_AT_VENUE_LIMIT = 8;
 
 export const revalidate = 300;
 
@@ -50,6 +57,10 @@ export default async function EventDetailPage({ params }: PageProps) {
   if (!row) notFound();
 
   const event = toOffmapEvent(row);
+  // Venue link (breadcrumb, location panel, "More at" rail): a Place always;
+  // any other venue only while something else is on there.
+  const linkVenue = eventCardLinksVenue(event.venue);
+  const moreAtVenue = otherEventsAtVenue(event.venue) > 0 ? await getMoreAtVenue(event.venue.id, event.id) : [];
   // RLS only returns approved organizers, so a suspended one simply drops
   // back to the plain "Presented by" text line.
   const [organizer, cohostRows] = event.organizerId
@@ -80,7 +91,7 @@ export default async function EventDetailPage({ params }: PageProps) {
         <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
           {crumbs.map((crumb, i) => (
             <span key={i}>
-              {i === crumbs.length - 1 && event.venue.isPermanent ? (
+              {i === crumbs.length - 1 && linkVenue ? (
                 <Link href={`/venue/${event.venue.id}`}>{crumb}</Link>
               ) : (
                 crumb
@@ -207,7 +218,7 @@ export default async function EventDetailPage({ params }: PageProps) {
           <ReviewsSection kind="event" id={event.id} />
 
           <DetailPanel label="Venue & location" icon={<MapPinIcon weight="regular" size={14} />}>
-            {event.venue.isPermanent ? (
+            {linkVenue ? (
               <Link href={`/venue/${event.venue.id}`} className={styles.venueName}>
                 {event.venue.name}
               </Link>
@@ -246,6 +257,39 @@ export default async function EventDetailPage({ params }: PageProps) {
           <PhotoGallery kind="event" id={event.id} name={event.title} />
         </div>
       </div>
+
+      {moreAtVenue.length > 0 ? (
+        <section className={railStyles.rowSection} aria-labelledby="more-at-venue">
+          <div className={railStyles.rowHead}>
+            <h3 id="more-at-venue" className={railStyles.rowTitle}>
+              More at {event.venue.name}
+            </h3>
+            <span className={railStyles.rowSubtitle}>{moreAtVenue.length} happening</span>
+            <Link href={`/venue/${event.venue.id}`} className={styles.moreAtVenueLink}>
+              See everything here →
+            </Link>
+          </div>
+          <div className={railStyles.rail}>
+            {moreAtVenue.slice(0, MORE_AT_VENUE_LIMIT).map((other) => (
+              <EventCard key={other.id} event={other} hideVenue />
+            ))}
+          </div>
+        </section>
+      ) : null}
     </main>
   );
+}
+
+// Other live events/exhibits at this venue. Same duplicate-row cluster
+// lookup as the venue page, so this rail and that page list the same
+// events. A failure just hides the rail.
+async function getMoreAtVenue(venueId: number, excludeEventId: number) {
+  try {
+    const supabase = await getServerSupabase();
+    const venueIds = await getDuplicateVenueIds(supabase, venueId);
+    const rows = await getEventsByVenueIds(supabase, venueIds);
+    return rows.filter((r) => r.id !== excludeEventId).map(toOffmapEvent);
+  } catch {
+    return [];
+  }
 }

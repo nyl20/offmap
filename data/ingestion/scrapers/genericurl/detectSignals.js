@@ -8,6 +8,7 @@
 // tell us structurally" check], (4) generic embedded-state heuristic,
 // (5) keyword + date-density heuristic, (6) no signal.
 
+import { extractCalendarLinks } from './extract/calendarLinks.js';
 import { load } from 'cheerio';
 import { findAdapter } from './adapters/index.js';
 import { extractDeterministic } from './extract/deterministic.js';
@@ -122,6 +123,14 @@ export function detectEventSignals(html, url) {
   const deterministic = extractDeterministic(html, url);
   if (deterministic) {
     return { verdict: 'yes', confidence: deterministic.confidence, tier: deterministic.detectionTier, matchedAdapter: adapter, deterministic };
+  }
+
+  // 1b. "Add to calendar" links (Google Calendar template / Outlook
+  // compose) — exact title/start/location per event, no LLM. See
+  // extract/calendarLinks.js.
+  const calendarLinks = extractCalendarLinks(html, url);
+  if (calendarLinks) {
+    return { verdict: 'yes', confidence: calendarLinks.confidence, tier: calendarLinks.detectionTier, matchedAdapter: adapter, deterministic: calendarLinks };
   }
 
   // 2. Known-platform match — delegate to the adapter's own judgment; its

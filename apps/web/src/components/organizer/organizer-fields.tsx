@@ -78,7 +78,12 @@ export function validateProfileBasics(d: ProfileDraft): string | null {
   return null;
 }
 
-type FieldsProps = { draft: ProfileDraft; onChange: (patch: Partial<ProfileDraft>) => void; userId: string };
+type FieldsProps = {
+  draft: ProfileDraft;
+  onChange: (patch: Partial<ProfileDraft>) => void;
+  /** null during sign-up: uploads need an account, so the picture waits until after. */
+  userId: string | null;
+};
 
 export function ProfileBasicsFields({ draft, onChange, userId }: FieldsProps) {
   return (
@@ -107,7 +112,10 @@ export function ProfileBasicsFields({ draft, onChange, userId }: FieldsProps) {
             value={draft.slug}
             maxLength={40}
             onChange={(e) =>
-              onChange({ slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''), slugTouched: true })
+              onChange({
+                slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                slugTouched: true,
+              })
             }
             required
           />
@@ -145,13 +153,17 @@ export function ProfileBasicsFields({ draft, onChange, userId }: FieldsProps) {
         <p className={styles.hint}>{600 - draft.bio.length} characters left · shown on your public page</p>
       </label>
 
-      <ImageField
-        label="Profile picture / logo"
-        path={draft.avatarPath}
-        userId={userId}
-        variant="avatar"
-        onChange={(avatarPath) => onChange({ avatarPath })}
-      />
+      {userId ? (
+        <ImageField
+          label="Profile picture / logo"
+          path={draft.avatarPath}
+          userId={userId}
+          variant="avatar"
+          onChange={(avatarPath) => onChange({ avatarPath })}
+        />
+      ) : (
+        <p className={styles.hint}>You can add a profile picture, banner and page color once your account is set up.</p>
+      )}
     </>
   );
 }
@@ -188,7 +200,15 @@ export function CategoryChips({
   );
 }
 
-function SocialInput({ platform, value, onChange }: { platform: SocialPlatform; value: string; onChange: (v: string) => void }) {
+function SocialInput({
+  platform,
+  value,
+  onChange,
+}: {
+  platform: SocialPlatform;
+  value: string;
+  onChange: (v: string) => void;
+}) {
   return (
     <label className={styles.field}>
       <span>{platform.label}</span>
@@ -233,7 +253,12 @@ export function SocialFields({
           ))}
         </div>
       ) : (
-        <button type="button" className={styles.linkButton} style={{ alignSelf: 'flex-start' }} onClick={() => setShowMore(true)}>
+        <button
+          type="button"
+          className={styles.linkButton}
+          style={{ alignSelf: 'flex-start' }}
+          onClick={() => setShowMore(true)}
+        >
           + SoundCloud, Spotify, YouTube, Bandcamp, Facebook
         </button>
       )}
@@ -285,7 +310,10 @@ export function ImageField({
   return (
     <div className={styles.field}>
       <span>{label}</span>
-      <div className={styles.imagePick} style={variant === 'banner' ? { flexDirection: 'column', alignItems: 'stretch' } : undefined}>
+      <div
+        className={styles.imagePick}
+        style={variant === 'banner' ? { flexDirection: 'column', alignItems: 'stretch' } : undefined}
+      >
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={url} alt="" className={previewClass} />

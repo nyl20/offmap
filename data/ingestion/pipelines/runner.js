@@ -1,6 +1,6 @@
 import { getDb } from '../db/supabase.js';
 import { DEFAULT_MARKET_SLUG, isMarketSlug, getMarket } from '../config/markets.js';
-import { upsertVenue, insertEvent, classifyRow, purgePastEvents, purgeOrphanedTemporaryVenues, recomputeCanDisplay, recomputeDuplicateGroups, recomputeCompletenessScores, recomputeVenueCompletenessScores, mergeDuplicateVenues, recomputeVenuePermanence, recomputeVenueCanDisplay, mergeCrossNameDuplicateVenues, queueLowConfidenceVenueDuplicates } from '../db/funnel.js';
+import { upsertVenue, insertEvent, classifyRow, purgePastEvents, purgeOrphanedTemporaryVenues, recomputeCanDisplay, recomputeDuplicateGroups, recomputeCompletenessScores, recomputeVenueCompletenessScores, mergeDuplicateVenues, recomputeVenuePermanence, recomputeVenueHostOnly, recomputeVenueCanDisplay, refreshVenueLiveEventCounts, mergeCrossNameDuplicateVenues, queueLowConfidenceVenueDuplicates } from '../db/funnel.js';
 import { geocodePendingVenues, backfillNeighborhoods, backfillAddressDetails } from '../geocoding/mapbox.js';
 import { enrichVenuesFromWebsite } from '../db/enrich-venues.js';
 import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
@@ -263,7 +263,12 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
       let canceledRemoved = 0;
 
       for (const row of rows) {
-        row.market = marketSlug;
+        // A scraper whose rows span markets (genericurl: each row carries its
+        // own event_sources.market) keeps that market; every other row takes
+        // the market this pass runs for. Overwriting it unconditionally put
+        // every new venue from a Metro Detroit genericurl source in 'nyc',
+        // where geocoding then matched same-named New York-area streets.
+        if (!isMarketSlug(row.market)) row.market = marketSlug;
         // Validate required fields before inserting
         if (!row?.title || !row.venue_name || !row.venue_address || !row.source_url || !row.start_time) {
           summary.skipped++;
@@ -272,7 +277,7 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
         // Naive local timestamps → explicit UTC before anything compares
         // times (the already-over check below, canceled-twin matching) —
         // see normalizeEventTimes in scrapers/utils.js.
-        normalizeEventTimes(row, getMarket(marketSlug)?.timezone);
+        normalizeEventTimes(row, getMarket(row.market)?.timezone);
         // Kids/senior/family-only events are dropped entirely, never inserted.
         if (isExcludedAudience(row.title, row.description)) {
           summary.skipped++;
@@ -407,6 +412,12 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   const preMergePermanenceCount = await runStage('recomputeVenuePermanence (pre-merge)', () => recomputeVenuePermanence(db));
   if (preMergePermanenceCount != null) console.log(`[runner] ${preMergePermanenceCount} venue(s) promoted to permanent`);
 
+  // Name-based "hosts events but isn't a place" flag — see recomputeVenueHostOnly.
+  // Runs again after the merges below, since a merge can rename the winner.
+  console.log('[runner] recomputing venue host-only flags (pre-merge)…');
+  const preMergeHostOnly = await runStage('recomputeVenueHostOnly (pre-merge)', () => recomputeVenueHostOnly(db));
+  if (preMergeHostOnly != null) console.log(`[runner] host-only flag changed on ${preMergeHostOnly} venue(s)`);
+
   // Run the display-gate recompute here too, BEFORE the merge/dedup block —
   // not just after. is_source_suspect (unlike the old category-shape check
   // it replaces) isn't defeated by the category-array unions merges
@@ -439,6 +450,10 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   const postMergePermanenceCount = await runStage('recomputeVenuePermanence (post-merge)', () => recomputeVenuePermanence(db));
   if (postMergePermanenceCount != null) console.log(`[runner] ${postMergePermanenceCount} venue(s) promoted to permanent`);
 
+  console.log('[runner] recomputing venue host-only flags (post-merge)…');
+  const postMergeHostOnly = await runStage('recomputeVenueHostOnly (post-merge)', () => recomputeVenueHostOnly(db));
+  if (postMergeHostOnly != null) console.log(`[runner] host-only flag changed on ${postMergeHostOnly} venue(s)`);
+
   console.log('[runner] recomputing venue can_display (post-merge)…');
   const venueDisplayCount = await runStage('recomputeVenueCanDisplay (post-merge)', () => recomputeVenueCanDisplay(db));
   if (venueDisplayCount != null) console.log(`[runner] can_display refreshed for ${venueDisplayCount} venues`);
@@ -446,6 +461,11 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   console.log('\n[runner] recomputing can_display…');
   const displayCount = await runStage('recomputeCanDisplay', () => recomputeCanDisplay(db));
   if (displayCount != null) console.log(`[runner] can_display refreshed for ${displayCount} events`);
+
+  // After recomputeCanDisplay: the count only includes displayable events.
+  console.log('[runner] refreshing venue live event counts…');
+  const liveCountChanged = await runStage('refreshVenueLiveEventCounts', () => refreshVenueLiveEventCounts(db));
+  if (liveCountChanged != null) console.log(`[runner] live_event_count changed on ${liveCountChanged} venue(s)`);
 
   console.log('[runner] recomputing duplicate groups…');
   const dupes = await runStage('recomputeDuplicateGroups', () => recomputeDuplicateGroups(db));

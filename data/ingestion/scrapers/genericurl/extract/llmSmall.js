@@ -51,13 +51,40 @@ export const EVENT_SCHEMA = {
     ticket_url:    { type: Type.STRING, nullable: true },
     detail_url:    { type: Type.STRING, nullable: true },
     image_url:     { type: Type.STRING, nullable: true },
+    // Checks on the model's own reading of the page (see
+    // genericurl/llmRowGuards.js): the weekday exactly as printed lets a
+    // wrong-year guess for a year-less date ("Tuesday, Dec 1") be caught.
+    weekday_text:          { type: Type.STRING, nullable: true, description: 'Day-of-week name exactly as printed next to the date ("Tuesday", "Tue"), or null if the page prints none' },
+    is_virtual_only:       { type: Type.BOOLEAN, nullable: true, description: 'true if the event happens only online (Zoom, Crowdcast, livestream) with no in-person attendance' },
+    is_closure_or_private: { type: Type.BOOLEAN, nullable: true, description: 'true for store closures, holiday/changed hours, or private/members-only events the public cannot attend' },
   },
   required: ['title', 'start_time'],
 };
 
 export const RESPONSE_SCHEMA = { type: Type.ARRAY, items: EVENT_SCHEMA };
 
-function toRows(parsed, sourceUrl) {
+const MARKET_LABEL = {
+  nyc: 'New York City',
+  'metro-detroit': 'Metro Detroit, Michigan',
+};
+
+// Per-call context appended to either tier's system instruction. Without
+// today's date the model had to guess the year of a year-less date such as
+// "Tuesday, Dec 1" (common on hand-edited venue pages).
+export function eventContextInstruction({ today = null, market = null, venueName = null } = {}) {
+  const lines = [];
+  if (today) {
+    lines.push(`Today is ${today}. When a date has no year, use the year that puts it nearest to today — a date earlier this month or last month is in the past, not next year.`);
+  }
+  if (venueName || market) {
+    lines.push(`The site belongs to: ${venueName ?? 'an organization'}${market ? ` in ${MARKET_LABEL[market] ?? market}` : ''}.`);
+  }
+  lines.push(`For venue_name/venue_address: if an event is held somewhere other than the site's own venue (a library, auditorium, park, another bar), give that place's name and address as printed. Never put the site's own venue name with another place's address.`);
+  lines.push('Set weekday_text to the day-of-week name printed with the date, if any. Set is_virtual_only and is_closure_or_private as described in the schema.');
+  return `\n\n${lines.join('\n')}`;
+}
+
+export function toRows(parsed, sourceUrl) {
   if (!Array.isArray(parsed)) return [];
   return parsed.map(e => ({
     title:         e.title,
@@ -71,16 +98,19 @@ function toRows(parsed, sourceUrl) {
     ticket_url:    e.ticket_url ?? null,
     detail_url:    e.detail_url ?? null,
     image_url:     e.image_url ?? null,
+    weekday_text:  e.weekday_text ?? null,
+    is_virtual_only:       e.is_virtual_only === true,
+    is_closure_or_private: e.is_closure_or_private === true,
     source_url:    sourceUrl,
   }));
 }
 
-export async function extractWithSmallLLM(trimmedText, url) {
+export async function extractWithSmallLLM(trimmedText, url, context = {}) {
   if (!trimmedText?.trim()) return [];
 
   const response = await generateWithRetry(ai, ['gemini-flash-lite-latest', 'gemini-flash-lite-latest', 'gemini-flash-lite-latest'], {
     config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
+      systemInstruction: SYSTEM_INSTRUCTION + eventContextInstruction(context),
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
       maxOutputTokens: 8192,

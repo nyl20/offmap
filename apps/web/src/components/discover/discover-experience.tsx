@@ -9,11 +9,12 @@ import {
   getEventsByVenueIds,
   getNearbyEvents,
   getOrganizerMapPins,
-  getUpcomingEvents,
   getVenues,
   getVenuesByIds,
+  searchEvents,
+  searchVenueIds,
 } from '@offmap/db';
-import { DEFAULT_MARKET_SLUG, deriveSubcategoriesForCategory, formatEventDateTime, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
+import { DEFAULT_MARKET_SLUG, deriveSubcategoriesForCategory, expandQuery, matchesExpansion, eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue, toOffmapVenue, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
 
 import { publicPhotoUrl } from '@/lib/photo-url';
 import { getBrowserSupabase } from '@/lib/supabase/client';
@@ -21,7 +22,6 @@ import { distanceToRouteMeters, haversineMeters, isPointInPolygon } from '@/lib/
 import { CategoryIcon } from '@/lib/icons';
 import { usePageTransition } from '@/components/layout/page-transition-provider';
 import { useMarket } from '@/lib/market-context';
-import { matchesTokens, tokenize } from '@/lib/text-search';
 
 import { MapFiltersOverlay, type DiscoverKindFilter } from './map-filters-overlay';
 import { MapView, type EventPin, type EventPinStyle, type SpatialFilter } from './map-view';
@@ -65,7 +65,17 @@ function buildEventItem(event: EventRow, venuesById: Map<number, VenueRow>): Nea
     imageUrl: event.image_url,
     title: event.title,
     subtitle: `${venue?.neighborhood ?? venue?.address ?? 'TBA'} · ${formatEventDateTime(event.start_time, event.end_time, event.event_kind)}`,
+    venue: buildEventVenueLink(venue),
   };
+}
+
+// Same rule as EventCard's venue line: link a Place always, any other venue
+// only when something else is on there.
+function buildEventVenueLink(venue: VenueRow | undefined): NearbyPanelItem['venue'] {
+  if (!venue) return undefined;
+  const v = toOffmapVenue(venue);
+  if (!eventCardLinksVenue(v)) return undefined;
+  return { href: `/venue/${v.id}`, name: v.name, more: otherEventsAtVenue(v) };
 }
 
 // getVenues() only returns permanent, standing places now (see
@@ -115,8 +125,12 @@ const NEARBY_PLACES_LIMIT = 30;
 const ROUTE_FILTER_BUFFER_METERS = 750;
 // Generous rather than tight — big enough that a specific, actively-searched
 // event essentially never gets left out, while still bounding query cost
-// (unlike venues, events aren't fetched fully unbounded up front).
+// (unlike venues, events aren't fetched fully unbounded up front). Matching
+// happens in the search_events RPC, so this caps matches, not candidates.
 const SEARCH_EVENTS_FETCH_LIMIT = 500;
+// Venue ids the search_venues RPC matched — merged into the client-side pin
+// filter so description words and typos ("musuem") count too.
+const SEARCH_VENUES_FETCH_LIMIT = 500;
 
 type PanelMode = 'nearby' | 'cluster' | 'viewport';
 
@@ -141,7 +155,16 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   const [spatialFilter, setSpatialFilter] = useState<SpatialFilter | null>(null);
   const [nearbyEvents, setNearbyEvents] = useState<EventRow[]>([]);
   const [loadingNearby, setLoadingNearby] = useState(true);
+  // Server-side search hits, tagged with the term + market they were fetched
+  // for. While searching, nearbyEvents holds exactly the matched events; the
+  // id sets let the filters trust those matches (description words, typos)
+  // instead of re-checking them against title / name only. Hits for an older
+  // term are ignored, so typing "jazz" → "jazz brooklyn" never briefly shows
+  // all-of-jazz pins.
+  const [searchHits, setSearchHits] = useState<{ key: string; eventIds: Set<number>; venueIds: Set<number> } | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Guards against out-of-order responses: only the latest fetch may write.
+  const fetchSeqRef = useRef(0);
 
   // Cluster-click / zoomed-in-viewport panel state — see map-view.tsx's
   // onClusterClick/onViewportVenuesChange for how these get populated.
@@ -217,12 +240,28 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     );
   }, [venues, activeCategory]);
 
+  // Plurals, synonyms and descriptions ("old clothes" → thrift shops) — see
+  // packages/shared/src/search.ts.
+  const searchExpansion = useMemo(() => expandQuery(searchTerm), [searchTerm]);
+  const searchKey = `${searchTerm.trim()}|${market}`;
+  const currentHits = searchTerm.trim() && searchHits?.key === searchKey ? searchHits : null;
+
   const baseFilteredVenues = useMemo(() => {
-    const tokens = tokenize(searchTerm);
+    const searching = searchTerm.trim().length > 0;
     return venues.filter((venue) => {
       if (activeCategory && !venue.categories.includes(activeCategory)) return false;
       if (activeSubcategory && !venue.sub_categories.includes(activeSubcategory)) return false;
-      if (!matchesTokens(`${venue.name} ${venue.neighborhood ?? ''}`, tokens)) return false;
+      if (
+        searching &&
+        !currentHits?.venueIds.has(venue.id) &&
+        !matchesExpansion(
+          `${venue.name} ${venue.neighborhood ?? ''} ${venue.city ?? ''}`,
+          { categories: venue.categories, subCategories: venue.sub_categories },
+          searchExpansion
+        )
+      ) {
+        return false;
+      }
       if (spatialFilter) {
         // Null-coordinate venues never plot on the map either (see
         // map-view.tsx's toFeatureCollection) — treating them as "not in
@@ -232,7 +271,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       }
       return true;
     });
-  }, [venues, activeCategory, activeSubcategory, searchTerm, spatialFilter]);
+  }, [venues, activeCategory, activeSubcategory, searchTerm, searchExpansion, currentHits, spatialFilter]);
 
   // "Events" mode narrows pins to venues currently hosting something nearby
   // — events don't have their own coordinates, a venue's location stands in
@@ -253,22 +292,41 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   // nearbyPlaces() below: distance-from-center isn't a relevant ranking
   // signal once the user is looking for something specific by name, so
   // capping to "nearest N" could silently exclude the very event being
-  // searched for). Matching still happens client-side via matchesEvent
-  // further down, not Postgres full-text search, so places and events use
-  // identical "does this text contain these words" semantics.
+  // searched for). While searching, both events and venue ids come from the
+  // search_events / search_venues RPCs (stemming, synonyms, categories,
+  // typos); pins also match client-side via matchesExpansion, which applies
+  // the same unit rules instantly while the RPCs are in flight.
+  // Search results don't depend on the map position, so panning while a
+  // search is active reuses them instead of re-running both RPCs.
+  const lastSearchKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    const term = searchTerm.trim();
+    if (term && lastSearchKeyRef.current === searchKey) {
+      // Same results already loaded (e.g. the map just panned). Invalidate
+      // any in-flight browse fetch so it can't overwrite them.
+      fetchSeqRef.current++;
+      setLoadingNearby(false);
+      return;
+    }
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
+      const seq = ++fetchSeqRef.current;
       setLoadingNearby(true);
       try {
         const supabase = getBrowserSupabase();
-        const term = searchTerm.trim();
         let events: EventRow[];
         if (term) {
-          events = await getUpcomingEvents(supabase, {
-            category: activeCategory ?? undefined,
-            limit: SEARCH_EVENTS_FETCH_LIMIT,
-            market,
+          const [matchedEvents, matchedVenueIds] = await Promise.all([
+            searchEvents(supabase, searchExpansion, { limit: SEARCH_EVENTS_FETCH_LIMIT, market }),
+            searchVenueIds(supabase, searchExpansion, { limit: SEARCH_VENUES_FETCH_LIMIT, market }),
+          ]);
+          if (seq !== fetchSeqRef.current) return;
+          events = matchedEvents;
+          lastSearchKeyRef.current = searchKey;
+          setSearchHits({
+            key: searchKey,
+            eventIds: new Set(matchedEvents.map((e) => e.id)),
+            venueIds: new Set(matchedVenueIds),
           });
         } else if (mapCenter) {
           events = await getNearbyEvents(supabase, {
@@ -279,18 +337,22 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         } else {
           events = [];
         }
+        if (seq !== fetchSeqRef.current) return;
+        if (!term) lastSearchKeyRef.current = null;
         setNearbyEvents(events);
       } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
         console.error('events fetch failed', err);
+        lastSearchKeyRef.current = null;
         setNearbyEvents([]);
       } finally {
-        setLoadingNearby(false);
+        if (seq === fetchSeqRef.current) setLoadingNearby(false);
       }
     }, MOVE_DEBOUNCE_MS);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [searchTerm, mapCenter, activeCategory, market]);
+  }, [searchTerm, searchKey, searchExpansion, mapCenter, market]);
 
   async function fetchFocusEvents(ids: number[]) {
     setLoadingFocusEvents(true);
@@ -350,7 +412,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   }
 
   const panelItems: NearbyPanelItem[] = useMemo(() => {
-    const tokens = tokenize(searchTerm);
+    const searching = searchTerm.trim().length > 0;
 
     function matchesEvent(event: EventRow) {
       if (activeCategory && !event.categories.includes(activeCategory)) return false;
@@ -367,8 +429,14 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         if (!venue || venue.latitude == null || venue.longitude == null) return false;
         if (!isWithinSpatialFilter({ lat: venue.latitude, lng: venue.longitude }, spatialFilter)) return false;
       }
+      if (!searching) return true;
+      if (currentHits?.eventIds.has(event.id)) return true;
       const venueName = venue?.name ?? '';
-      return matchesTokens(`${event.title} ${venueName}`, tokens);
+      return matchesExpansion(
+        `${event.title} ${venueName}`,
+        { categories: event.categories, subCategories: event.sub_categories },
+        searchExpansion
+      );
     }
 
     // "All" mixes both places and events together — used to only fall
@@ -377,7 +445,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     // museum while on "All" came up empty). Kept consistent with the
     // cluster/viewport branch below, which already mixes both.
     function nearbyPlaces(): NearbyPanelItem[] {
-      if (tokens.length > 0) {
+      if (searching) {
         // Actively searching for something specific — nearest-to-map-center
         // ranking doesn't apply here (that's for passive "what's around me"
         // browsing). Capping to the 30 closest matches could silently drop
@@ -420,6 +488,8 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     activeCategory,
     activeSubcategory,
     searchTerm,
+    searchExpansion,
+    currentHits,
     allVenuesById,
     kindFilter,
     spatialFilter,

@@ -38,6 +38,7 @@ import {
   applyPinnedVenue, pickKnown,
 } from './exhibitionRows.js';
 import { enrichFromDetailPages } from './enrichDetail.js';
+import { guardLlmRows } from './llmRowGuards.js';
 import { marketTimezone, todayInZone, localDateTimeISO } from '../lib/exhibitions.js';
 
 // Reason codes that do NOT count against a source's consecutive_failure_count
@@ -81,8 +82,12 @@ async function tryDeterministicOrAdapter(html, url, detection) {
 // only ones that were literally on the page, and use the detail URL as the
 // row's own source_url.
 // Naive local times from the model are pinned to the source's market
-// timezone (see localDateTimeISO).
-function linkLlmRows(rows, page, timezone) {
+// timezone (see localDateTimeISO). guardLlmRows (llmRowGuards.js) runs
+// first, on the model's own naive local dates: it drops weekday-mismatched,
+// virtual-only and closure rows, and tallies them into `drops`.
+function linkLlmRows(rawRows, page, timezone, drops = null) {
+  const { rows, dropped } = guardLlmRows(rawRows, timezone);
+  if (drops) for (const [k, n] of Object.entries(dropped)) drops[k] = (drops[k] ?? 0) + n;
   return rows.map(r => {
     const detail = pickKnown(r.detail_url, page.urls);
     const image = pickKnown(r.image_url, page.images);
@@ -136,6 +141,10 @@ export async function processSource(sourceRow, { llmBudget = { used: 0, max: 100
   const url = sourceRow.url;
   const checkedAt = new Date().toISOString();
   const timezone = marketTimezone(sourceRow.market ?? 'nyc');
+  // Context for the events LLM tiers — today's date resolves year-less
+  // dates, the venue name lets the model tell on-site from off-site events.
+  const llmContext = { today: todayInZone(timezone), market: sourceRow.market ?? 'nyc', venueName: sourceRow.venue?.name ?? null };
+  const llmDrops = {};
 
   const acquired = await acquire(sourceRow, checkedAt);
   if (acquired.failure) return acquired.failure;
@@ -156,6 +165,9 @@ export async function processSource(sourceRow, { llmBudget = { used: 0, max: 100
   // events were all discarded as "missing_location" before the backfill was
   // moved here).
   function backfillLocation(rows) {
+    // Floating local times (e.g. an "Add to calendar" link's dates with no
+    // Z and no ctz) are in the source's own market timezone.
+    rows = rows.map(r => (r.timezone || /([+-]\d{2}:?\d{2}|Z)$/i.test(String(r.start_time ?? ''))) ? r : { ...r, timezone });
     const pinned = applyPinnedVenue(rows, sourceRow.venue);
     const needsAddress = pinned.some(r => !r.venue_address);
     const needsName = pinned.some(r => !r.venue_name);
@@ -261,7 +273,7 @@ export async function processSource(sourceRow, { llmBudget = { used: 0, max: 100
 
     const smallPage = trimAnnotatedText(html, finalUrl, { maxChars: 8000 });
     llmBudget.used++;
-    const smallRows = linkLlmRows(await extractWithSmallLLM(smallPage.text, finalUrl).catch(() => []), smallPage, timezone);
+    const smallRows = linkLlmRows(await extractWithSmallLLM(smallPage.text, finalUrl, llmContext).catch(() => []), smallPage, timezone, llmDrops);
     const smallScored = scoreExtraction(backfillLocation(smallRows), { text: smallPage.text, baseConfidence: 0.6 });
 
     if (passesConfidenceBar(smallScored)) {
@@ -270,7 +282,7 @@ export async function processSource(sourceRow, { llmBudget = { used: 0, max: 100
     } else if (smallScored.dateLikeCount >= 2 && llmBudget.used < llmBudget.max) {
       const largePage = trimAnnotatedText(html, finalUrl, { maxChars: 24_000 });
       llmBudget.used++;
-      const largeRows = linkLlmRows(await extractWithLargeLLM(largePage.text, finalUrl).catch(() => []), largePage, timezone);
+      const largeRows = linkLlmRows(await extractWithLargeLLM(largePage.text, finalUrl, llmContext).catch(() => []), largePage, timezone, llmDrops);
       const largeScored = scoreExtraction(backfillLocation(largeRows), { text: largePage.text, baseConfidence: 0.5 });
       const largeIsBetter = largeScored.rows.length >= smallScored.rows.length;
       scored = largeIsBetter ? largeScored : smallScored;
@@ -315,6 +327,7 @@ export async function processSource(sourceRow, { llmBudget = { used: 0, max: 100
       contentHash,
       renderMode,
       platform,
+      llmDrops,
     };
   }
 
@@ -329,6 +342,7 @@ export async function processSource(sourceRow, { llmBudget = { used: 0, max: 100
     contentHash,
     renderMode,
     platform,
+    llmDrops,
   };
 }
 

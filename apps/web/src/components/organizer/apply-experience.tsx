@@ -3,14 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  upsertOrganizer,
-  upsertOrganizerApplication,
-  type AudienceSize,
-  type EventFrequency,
-  type OrganizerApplicationRow,
-  type OrganizerRow,
-} from '@offmap/db';
+import { type AudienceSize, type EventFrequency, type OrganizerApplicationRow, type OrganizerRow } from '@offmap/db';
 import {
   AUDIENCE_SIZE_OPTIONS,
   EVENT_FREQUENCY_OPTIONS,
@@ -19,6 +12,11 @@ import {
 } from '@offmap/shared';
 
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import {
+  isOrganizerSlugAvailable,
+  saveOrganizerApplication,
+  type OrganizerApplicationPayload,
+} from '@/lib/organizer-application';
 import {
   CategoryChips,
   ProfileBasicsFields,
@@ -30,11 +28,31 @@ import {
 } from './organizer-fields';
 import styles from './organizer-form.module.css';
 
+/** What happened when a sign-up-mode application was submitted. */
+export type SignUpApplyOutcome =
+  | { kind: 'filed' }
+  /** Email confirmation is on: the application is filed, the account isn't active yet. */
+  | { kind: 'confirm-email'; email: string }
+  /** The account exists but the application couldn't be filed; navigating to /organizer/apply. */
+  | { kind: 'redirecting' };
+
 type ApplyExperienceProps = {
-  userId: string;
+  /** null in sign-up mode — the account doesn't exist yet. */
+  userId: string | null;
   email: string | null;
   organizer: OrganizerRow | null;
   application: OrganizerApplicationRow | null;
+  /** Answers sent with sign-up that never got filed; prefills the form. */
+  prefill?: OrganizerApplicationPayload | null;
+  /**
+   * Sign-up mode (rendered by the sign-in page after the account details
+   * step): Back on the first step returns to account details, and submit
+   * hands the answers to onSubmit, which creates the account with them.
+   */
+  signUp?: {
+    onBack: () => void;
+    onSubmit: (payload: OrganizerApplicationPayload) => Promise<SignUpApplyOutcome>;
+  };
 };
 
 const STEPS = ['About you', 'What you’ll post', 'Links & verification'];
@@ -45,14 +63,26 @@ const STEPS = ['About you', 'What you’ll post', 'Links & verification'];
 // before (past event links) — plus private contact details so a reviewer
 // can verify by DM or email. Contact details never appear publicly
 // (organizer_applications is owner + admin only).
-export function ApplyExperience({ userId, email, organizer, application }: ApplyExperienceProps) {
+export function ApplyExperience({
+  userId,
+  email,
+  organizer,
+  application: savedApplication,
+  prefill,
+  signUp,
+}: ApplyExperienceProps) {
   const router = useRouter();
   const [step, setStep] = useState(0);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<SignUpApplyOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
 
-  const [profile, setProfile] = useState<ProfileDraft>(() => profileDraftFrom(organizer));
+  // Prefill only seeds the fields; it isn't a saved row.
+  const seedOrganizer = organizer ?? ((prefill?.organizer ?? null) as OrganizerRow | null);
+  const application = savedApplication ?? ((prefill?.application ?? null) as OrganizerApplicationRow | null);
+
+  const [profile, setProfile] = useState<ProfileDraft>(() => profileDraftFrom(seedOrganizer));
   const patchProfile = (p: Partial<ProfileDraft>) => setProfile((prev) => ({ ...prev, ...p }));
 
   const [frequency, setFrequency] = useState<EventFrequency | ''>(application?.event_frequency ?? '');
@@ -86,16 +116,55 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
     } catch (err) {
       return err instanceof Error ? err.message : 'Check your links.';
     }
-    if (pastLinks.some((l) => l.trim() && !normalizeSocialUrl(l))) return 'One of your past-event links isn’t a valid web address.';
+    if (pastLinks.some((l) => l.trim() && !normalizeSocialUrl(l)))
+      return 'One of your past-event links isn’t a valid web address.';
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contactEmail.trim())) return 'Add an email we can reach you at.';
     if (!agreed) return 'Please agree to the organizer guidelines.';
     return null;
   }
 
-  function next() {
-    const problem = validateStep(step);
+  // Pending organizers' links are invisible to other users, so ask the DB
+  // before moving on instead of failing at the very end.
+  async function slugProblem(): Promise<string | null> {
+    if (organizer && profile.slug === organizer.slug) return null;
+    const free = await isOrganizerSlugAvailable(getBrowserSupabase(), profile.slug);
+    return free ? null : 'That page link is taken — try another.';
+  }
+
+  async function next() {
+    let problem = validateStep(step);
+    if (!problem && step === 0) {
+      setChecking(true);
+      problem = await slugProblem();
+      setChecking(false);
+    }
     setError(problem);
     if (!problem) setStep((s) => s + 1);
+  }
+
+  function buildPayload(): OrganizerApplicationPayload {
+    return {
+      organizer: {
+        display_name: profile.displayName.trim(),
+        slug: profile.slug,
+        organizer_type: profile.organizerType || 'other',
+        bio: profile.bio.trim() || null,
+        categories: profile.categories,
+        avatar_path: profile.avatarPath,
+        ...socialColumns(profile.socials),
+      },
+      application: {
+        contact_email: contactEmail.trim(),
+        contact_phone: contactPhone.trim() || null,
+        event_frequency: frequency || null,
+        typical_audience_size: audience || null,
+        ticketing_platforms: platforms,
+        past_event_links: pastLinks.map((l) => normalizeSocialUrl(l)).filter((l): l is string => Boolean(l)),
+        venue_relationship: venueRelationship.trim() || null,
+        anything_else: anythingElse.trim() || null,
+        agreed_guidelines_at: savedApplication?.agreed_guidelines_at ?? new Date().toISOString(),
+      },
+    };
   }
 
   async function submit(e: FormEvent) {
@@ -110,33 +179,18 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
     }
     setSaving(true);
     setError(null);
-    const supabase = getBrowserSupabase();
     try {
-      await upsertOrganizer(supabase, userId, {
-        display_name: profile.displayName.trim(),
-        slug: profile.slug,
-        organizer_type: profile.organizerType || 'other',
-        bio: profile.bio.trim() || null,
-        categories: profile.categories,
-        avatar_path: profile.avatarPath,
-        ...socialColumns(profile.socials),
-        // An owner may only move rejected → pending; the DB trigger
-        // enforces that and ignores status on first insert.
-        ...(resubmitting ? { status: 'pending' as const } : {}),
-      });
-      await upsertOrganizerApplication(supabase, userId, {
-        contact_email: contactEmail.trim(),
-        contact_phone: contactPhone.trim() || null,
-        event_frequency: frequency || null,
-        typical_audience_size: audience || null,
-        ticketing_platforms: platforms,
-        past_event_links: pastLinks.map((l) => normalizeSocialUrl(l)).filter((l): l is string => Boolean(l)),
-        venue_relationship: venueRelationship.trim() || null,
-        anything_else: anythingElse.trim() || null,
-        agreed_guidelines_at: application?.agreed_guidelines_at ?? new Date().toISOString(),
-      });
-      setDone(true);
-      router.refresh();
+      const payload = buildPayload();
+      if (signUp) {
+        const outcome = await signUp.onSubmit(payload);
+        if (outcome.kind !== 'redirecting') setDone(outcome);
+      } else if (userId) {
+        await saveOrganizerApplication(getBrowserSupabase(), userId, payload, {
+          resubmitting,
+        });
+        setDone({ kind: 'filed' });
+        router.refresh();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit — try again.');
     } finally {
@@ -144,14 +198,33 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
     }
   }
 
+  if (done?.kind === 'confirm-email') {
+    return (
+      <div className={styles.card}>
+        <p className={styles.doneTitle}>Application sent — now confirm your email 🎉</p>
+        <p className={styles.doneBody}>
+          Thanks, {profile.displayName.trim()}. We’ve sent a confirmation link to <strong>{done.email}</strong> — open
+          it to activate your account (check spam if it’s not there). Your application is already in the queue: we
+          review every organizer by hand, usually within two days, and may reach out on Instagram or by email to confirm
+          it’s you.
+        </p>
+        <div className={styles.actions}>
+          <Link href="/discover" className={styles.primaryButton}>
+            Explore the map meanwhile
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (done) {
     return (
       <div className={styles.card}>
         <p className={styles.doneTitle}>Application sent 🎉</p>
         <p className={styles.doneBody}>
-          Thanks, {profile.displayName.trim()}. We review every organizer by hand — usually within two days — and may reach
-          out on Instagram or by email to confirm it’s you. You’ll see your organizer dashboard on your account page as
-          soon as you’re approved.
+          Thanks, {profile.displayName.trim()}. We review every organizer by hand — usually within two days — and may
+          reach out on Instagram or by email to confirm it’s you. You’ll see your organizer dashboard on your account
+          page as soon as you’re approved.
         </p>
         <div className={styles.actions}>
           <Link href="/account" className={styles.primaryButton}>
@@ -165,15 +238,22 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
     );
   }
 
+  // Sign-up shows the (finished) account step first so the flow reads as one.
+  const stepLabels = signUp ? ['Account', ...STEPS] : STEPS;
+  const stepOffset = signUp ? 1 : 0;
+
   return (
     <form className={styles.card} onSubmit={submit} noValidate>
       <ol className={styles.steps}>
-        {STEPS.map((label, i) => (
-          <li key={label} className={i === step ? styles.stepActive : i < step ? styles.stepDone : undefined}>
-            <span className={styles.stepNum}>{i + 1}</span>
-            {label}
-          </li>
-        ))}
+        {stepLabels.map((label, i) => {
+          const s = i - stepOffset;
+          return (
+            <li key={label} className={s === step ? styles.stepActive : s < step ? styles.stepDone : undefined}>
+              <span className={styles.stepNum}>{i + 1}</span>
+              {label}
+            </li>
+          );
+        })}
       </ol>
 
       {resubmitting && application?.review_note ? (
@@ -203,7 +283,11 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
           <div className={styles.row}>
             <label className={styles.field}>
               <span>How often?*</span>
-              <select className={styles.input} value={frequency} onChange={(e) => setFrequency(e.target.value as EventFrequency)}>
+              <select
+                className={styles.input}
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value as EventFrequency)}
+              >
                 <option value="">Pick one…</option>
                 {EVENT_FREQUENCY_OPTIONS.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -214,7 +298,11 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
             </label>
             <label className={styles.field}>
               <span>Typical crowd size*</span>
-              <select className={styles.input} value={audience} onChange={(e) => setAudience(e.target.value as AudienceSize)}>
+              <select
+                className={styles.input}
+                value={audience}
+                onChange={(e) => setAudience(e.target.value as AudienceSize)}
+              >
                 <option value="">Pick one…</option>
                 {AUDIENCE_SIZE_OPTIONS.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -289,11 +377,21 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
           <div className={styles.row}>
             <label className={styles.field}>
               <span>Contact email*</span>
-              <input className={styles.input} type="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
+              <input
+                className={styles.input}
+                type="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+              />
             </label>
             <label className={styles.field}>
               <span>Phone (optional)</span>
-              <input className={styles.input} type="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} />
+              <input
+                className={styles.input}
+                type="tel"
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+              />
             </label>
           </div>
           <label className={styles.field}>
@@ -316,23 +414,42 @@ export function ApplyExperience({ userId, email, organizer, application }: Apply
         </>
       ) : null}
 
-      {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      {error ? (
+        <p className={styles.error} role="alert">
+          {error}
+        </p>
+      ) : null}
 
       <div className={styles.actions}>
-        {step > 0 ? (
-          <button type="button" className={styles.linkButton} onClick={() => { setError(null); setStep(step - 1); }}>
+        {step > 0 || signUp ? (
+          <button
+            type="button"
+            className={styles.linkButton}
+            disabled={saving}
+            onClick={() => {
+              setError(null);
+              if (step > 0) setStep(step - 1);
+              else signUp?.onBack();
+            }}
+          >
             ← Back
           </button>
         ) : (
           <span />
         )}
         {step < STEPS.length - 1 ? (
-          <button type="button" className={styles.primaryButton} onClick={next}>
-            Continue
+          <button type="button" className={styles.primaryButton} onClick={next} disabled={checking}>
+            {checking ? 'Checking…' : 'Continue'}
           </button>
         ) : (
           <button type="submit" className={styles.primaryButton} disabled={saving}>
-            {saving ? 'Sending…' : resubmitting ? 'Resubmit application' : 'Submit application'}
+            {saving
+              ? 'Sending…'
+              : signUp
+                ? 'Create account & apply'
+                : resubmitting
+                  ? 'Resubmit application'
+                  : 'Submit application'}
           </button>
         )}
       </div>

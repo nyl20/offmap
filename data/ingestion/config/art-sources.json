@@ -1,5 +1,5 @@
 {
-  "_comment": "Hand-curated museum/gallery sources for the genericurl pipeline (pipelines/seed-art-sources.js). kind: exhibitions|events. render: http|headless (headless = Apify, re-rendered ~weekly). venue_id: venues.id the rows are pinned to. URLs were checked live on 2026-12-01; headless entries are the ones that answered a plain fetch with 403/418/429/202 or a JS-only shell.",
+  "_comment": "Hand-curated museum/gallery sources for the genericurl pipeline (pipelines/seed-sources.js, npm run seed-art-sources). kind: exhibitions|events. render: http|headless (headless = Apify, re-rendered ~weekly). venue_id: venues.id the rows are pinned to. URLs were checked live on 2026-12-01; headless entries are the ones that answered a plain fetch with 403/418/429/202 or a JS-only shell.",
   "sources": [
     { "url": "https://whitney.org/exhibitions", "kind": "exhibitions", "render": "http", "market": "nyc", "venue_id": 4305, "label": "Whitney Museum of American Art" },
     { "url": "https://whitney.org/events", "kind": "events", "render": "http", "market": "nyc", "venue_id": 4305, "label": "Whitney Museum of American Art (programs)" },

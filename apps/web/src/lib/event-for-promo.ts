@@ -11,7 +11,7 @@ const EVENT_SELECT = `
   source_url, ticket_url, organizer_name, is_featured, age_restriction, source_name, external_id, tags,
   organizer_id, going_count, cta_label,
   venues ( id, name, address, address_line, city, region, neighborhood, website_url, venue_opening_hours,
-           latitude, longitude, image_url, community_image_path, is_permanent )
+           latitude, longitude, image_url, community_image_path, is_permanent, is_host_only, live_event_count )
 `;
 
 // Event + organizer for the story image / QR poster. Public events load

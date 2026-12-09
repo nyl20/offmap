@@ -1,5 +1,6 @@
 import fetch from 'node-fetch';
 import { load } from 'cheerio';
+import { isGenericRoomName } from './utils.js';
 
 export const name   = 'nycparks';
 export const envKey = null;
@@ -12,7 +13,7 @@ export const envKey = null;
 const BASE      = 'https://www.nycgovparks.org';
 const MAX_PAGES = 20;
 
-const HEADERS = {
+export const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
   'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
 };
@@ -44,10 +45,25 @@ function mapCategory(labels) {
 // Most streetAddress values are a bare street segment ("Riverside Dr & W
 // 150th St"), but some already come fully formed with city/state/zip baked
 // in by the CMS — detect that case so we don't double-append the borough.
-function buildVenueAddress(streetAddress, venueName, borough) {
+export function buildVenueAddress(streetAddress, venueName, borough) {
   if (streetAddress && /[A-Z]{2}\s*\d{5}/.test(streetAddress)) return streetAddress;
   const base = streetAddress || venueName;
   return borough ? `${base}, ${borough}, NY` : `${base}, New York, NY`;
+}
+
+// The location markup is `at <span itemprop="name">Dance Room</span> (in
+// Hamilton Fish Recreation Center)<span itemprop="address">…` — the
+// containing facility is a bare text node outside any itemprop. A generic
+// room/sub-area name on its own made every room its own venue ("Dance Room",
+// "Multi-Use Room B"…), so for those use the parent facility instead. Real
+// sub-places keep their own name: "Arsenal (in Central Park)", "Conference
+// House Museum (in Conference House Park)".
+export function resolveVenueName($loc) {
+  const name = $loc.find('[itemprop="name"]').first().text().trim();
+  if (!name) return 'NYC Park';
+  if (!isGenericRoomName(name)) return name;
+  const parent = $loc.text().match(/\(in\s+([^)]+)\)/)?.[1]?.replace(/\s+/g, ' ').trim();
+  return parent || name;
 }
 
 function parseEvent($, el) {
@@ -66,7 +82,7 @@ function parseEvent($, el) {
   const end    = endRaw ? new Date(endRaw) : null;
 
   const $loc          = $el.find('[itemprop="location"]').first();
-  const venueName      = $loc.find('[itemprop="name"]').first().text().trim() || 'NYC Park';
+  const venueName      = resolveVenueName($loc);
   const streetAddress  = $loc.find('meta[itemprop="streetAddress"]').attr('content') || null;
   const borough        = $loc.find('[itemprop="addressLocality"]').first().text().trim() || null;
 

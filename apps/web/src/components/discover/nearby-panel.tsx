@@ -14,6 +14,10 @@ export type NearbyPanelItem = {
   imageUrl?: string | null;
   title: string;
   subtitle: string;
+  // For an event row: its venue as a separate link, when the venue has a
+  // page worth opening (a Place, or other things on there). Outside the
+  // row's own link because links can't nest.
+  venue?: { href: string; name: string; more: number };
 };
 
 const COLLAPSED_COUNT = 10;
@@ -59,13 +63,21 @@ export function NearbyPanel({ icon, label, items, loading, emptyTitle, emptySubt
         ) : (
           <>
             {visible.map((item) => (
-              <Link key={item.id} href={item.href} className={styles.row}>
-                <RowThumb icon={item.icon} imageUrl={item.imageUrl} />
-                <div className={styles.rowCopy}>
-                  <p className={styles.rowTitle}>{item.title}</p>
-                  <span className={styles.rowSub}>{item.subtitle}</span>
-                </div>
-              </Link>
+              <div key={item.id} className={styles.rowWrap}>
+                <Link href={item.href} className={styles.row}>
+                  <RowThumb icon={item.icon} imageUrl={item.imageUrl} />
+                  <div className={styles.rowCopy}>
+                    <p className={styles.rowTitle}>{item.title}</p>
+                    <span className={styles.rowSub}>{item.subtitle}</span>
+                  </div>
+                </Link>
+                {item.venue ? (
+                  <Link href={item.venue.href} className={styles.rowVenue}>
+                    <span className={styles.rowVenueName}>{item.venue.name}</span>
+                    {item.venue.more > 0 ? <span className={styles.rowVenueMore}>· {item.venue.more} more here</span> : null}
+                  </Link>
+                ) : null}
+              </div>
             ))}
             {hiddenCount > 0 ? (
               <button type="button" className={styles.more} onClick={() => setExpanded(true)}>

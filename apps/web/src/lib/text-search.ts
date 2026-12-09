@@ -1,14 +1,18 @@
-// A plain `text.includes(wholePhrase)` search misses reasonable queries like
-// "Met Museum" against "The Metropolitan Museum of Art" — every word is
-// present, just not as one contiguous substring. Splitting into tokens and
-// requiring each to appear somewhere in the combined searchable text (in any
-// order) fixes that without needing a real full-text search index here.
+import { stemText } from '@offmap/shared';
+
+// Token search for lists already in memory (Discover pins, the route-planner
+// autocomplete). Every query word must start some word of the haystack, in
+// any order, so "Met Museum" finds "The Metropolitan Museum of Art". Both
+// sides are normalized and stemmed by @offmap/shared's stemText first, so
+// "libraries" finds "Library", "Café" finds "Cafe" and "pop-up" finds "Pop Up".
+// For synonym-aware matching ("old clothes" → thrift shops) use
+// matchesExpansion(…, expandQuery(term)) from @offmap/shared instead.
 export function tokenize(term: string): string[] {
-  return term.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return stemText(term).split(' ').filter(Boolean);
 }
 
 export function matchesTokens(haystack: string, tokens: string[]): boolean {
   if (tokens.length === 0) return true;
-  const lower = haystack.toLowerCase();
-  return tokens.every((tok) => lower.includes(tok));
+  const hay = ` ${stemText(haystack)} `;
+  return tokens.every((tok) => hay.includes(` ${tok}`));
 }

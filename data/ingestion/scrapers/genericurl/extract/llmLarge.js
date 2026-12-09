@@ -12,7 +12,7 @@
 
 import { generateWithRetry } from './geminiRetry.js';
 import { GoogleGenAI } from '@google/genai';
-import { RESPONSE_SCHEMA, LINK_MARKER_INSTRUCTION } from './llmSmall.js';
+import { RESPONSE_SCHEMA, LINK_MARKER_INSTRUCTION, eventContextInstruction, toRows } from './llmSmall.js';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
@@ -29,30 +29,12 @@ that doesn't state one. Return an empty array if the text does not describe any 
 
 ${LINK_MARKER_INSTRUCTION}`;
 
-function toRows(parsed, sourceUrl) {
-  if (!Array.isArray(parsed)) return [];
-  return parsed.map(e => ({
-    title:         e.title,
-    description:   e.description ?? null,
-    start_time:    e.start_time,
-    end_time:      e.end_time ?? null,
-    venue_name:    e.venue_name ?? null,
-    venue_address: e.venue_address ?? null,
-    price_text:    e.price_text ?? null,
-    is_free:       e.is_free === true ? 'true' : e.is_free === false ? 'false' : null,
-    ticket_url:    e.ticket_url ?? null,
-    detail_url:    e.detail_url ?? null,
-    image_url:     e.image_url ?? null,
-    source_url:    sourceUrl,
-  }));
-}
-
-export async function extractWithLargeLLM(largerText, url) {
+export async function extractWithLargeLLM(largerText, url, context = {}) {
   if (!largerText?.trim()) return [];
 
   const response = await generateWithRetry(ai, ['gemini-flash-latest', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-flash-lite-latest'], {
     config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
+      systemInstruction: SYSTEM_INSTRUCTION + eventContextInstruction(context),
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
       maxOutputTokens: 8192,

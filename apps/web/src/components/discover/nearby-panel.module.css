@@ -157,3 +157,42 @@
   cursor: pointer;
   width: 100%;
 }
+
+/* Event row + its venue link underneath (see NearbyPanelItem.venue). */
+.rowWrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.rowVenue {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  /* Lines up with .rowCopy: row padding (6) + thumb (42) + gap (12). */
+  margin: -6px 0 4px 60px;
+  padding: 2px 6px 4px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.rowVenueName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.rowVenueMore {
+  flex: none;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.rowVenue:hover .rowVenueName,
+.rowVenue:focus-visible .rowVenueName {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  color: var(--color-text);
+}

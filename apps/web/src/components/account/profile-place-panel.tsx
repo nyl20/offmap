@@ -271,16 +271,18 @@ function PlaceCard({ place, onBack }: { place: ProfilePlace; onBack: () => void 
           </div>
         ) : null}
 
-        <Link href={href} className={styles.openButton}>
-          Open {place.kind} page <ArrowRightIcon size={14} weight="bold" />
-        </Link>
+        {place.hasPage ? (
+          <Link href={href} className={styles.openButton}>
+            Open {place.kind} page <ArrowRightIcon size={14} weight="bold" />
+          </Link>
+        ) : null}
       </div>
 
       {lightboxUrl ? (
         <ImageLightbox
           imageUrl={lightboxUrl}
           onClose={() => setLightboxUrl(null)}
-          action={{ label: place.kind === 'event' ? 'Go to event' : 'Go to venue', href }}
+          action={place.hasPage ? { label: place.kind === 'event' ? 'Go to event' : 'Go to venue', href } : undefined}
           caption={place.name}
         />
       ) : null}

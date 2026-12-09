@@ -17,6 +17,10 @@
 // source itself being unreachable/broken.
 const SOFT_REASON_CODES = new Set(['llm_budget_exhausted', 'render_unsupported', 'llm_error']);
 
+// processSource() statuses after which the page's content hash may be stored
+// (see recordSourceCheck). 'unchanged' already matches the stored hash.
+const HASH_SETTLING_STATUSES = new Set(['success', 'low_confidence', 'success_empty', 'unchanged']);
+
 export async function getActiveSources(db) {
   const { data, error } = await db.from('event_sources').select('*').in('status', ['active', 'quiet']);
   if (error) throw new Error(`getActiveSources failed: ${error.message}`);
@@ -36,8 +40,8 @@ async function getSourceById(db, id) {
 }
 
 // Inserts as 'candidate' unless the caller explicitly passes
-// `status: 'active'` — only pipelines/seed-art-sources.js does, for its
-// hand-verified list (config/art-sources.json). Everything discovered or
+// `status: 'active'` — only pipelines/seed-sources.js does, for its
+// hand-verified lists (config/art-sources.json, config/bookstore-sources.json). Everything discovered or
 // onboarded ad hoc still waits for a human to promote it (see
 // supabase/reviews/event_sources_review.sql).
 //
@@ -55,11 +59,15 @@ async function getSourceById(db, id) {
 export async function insertSource(db, {
   url, venueId = null, market = 'nyc', status = 'candidate',
   contentKind = null, renderMode = null, minRecheckHours = null,
+  fallbackCategoryHints = null,
 }) {
   const row = { url, venue_id: venueId, status: status === 'active' ? 'active' : 'candidate', market };
   if (contentKind && contentKind !== 'events') row.content_kind = contentKind;
   if (renderMode && renderMode !== 'http') row.render_mode = renderMode;
   if (minRecheckHours) row.min_recheck_hours = minRecheckHours;
+  // Column from supabase/migrations/20261214000000_bookstore_sources.sql —
+  // only sent when set, same as the columns above.
+  if (fallbackCategoryHints?.length) row.fallback_category_hints = fallbackCategoryHints;
   const { data, error } = await db.from('event_sources')
     .insert(row)
     .select('*')
@@ -101,7 +109,16 @@ export async function recordSourceCheck(db, id, result) {
     patch.last_error_reason_code = result.reasonCode ?? null;
   }
 
-  if (result.contentHash)   patch.last_content_hash = result.contentHash;
+  // Only remember the page's hash once it was actually read to a result.
+  // Saving it on an LLM-budget skip, a Gemini outage or an empty extraction
+  // made the next run short-circuit as 'unchanged', so that page was never
+  // extracted again until its text happened to change.
+  // (A 'low_confidence' result can also carry llm_budget_exhausted — tier 1
+  // rows kept while the LLM tiers were skipped — so check both.)
+  if (result.contentHash && HASH_SETTLING_STATUSES.has(result.status)
+      && result.reasonCode !== 'llm_budget_exhausted' && result.reasonCode !== 'llm_error') {
+    patch.last_content_hash = result.contentHash;
+  }
   if (result.detectionTier) patch.detection_tier = result.detectionTier;
   if (result.renderMode)    patch.render_mode = result.renderMode;
   if (result.platform)      patch.platform = result.platform;

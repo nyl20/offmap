@@ -373,18 +373,47 @@ const IRRELEVANT_VENUE_NAME_PATTERNS = [
   // The literal placeholder row scrapers fall back to when an event has no
   // real physical venue (see scrapers/*.js `|| 'Virtual/Online Events'`).
   /^virtual\/online events$/i,
+  // Vape and smoke shops — excluded by product decision (2026-12-07), not
+  // because they're unreal places. OSM mis-tags some as shop=books
+  // ("Liquids Vapor Shoppe"), so the name is the only reliable signal.
+  // Deliberately narrow: bare "smoke" is NOT matched (Smoke Jazz Club,
+  // Holy Smokes BBQ), nor are hookah/cigar lounges (bars, not shops).
+  /\bvap(e|es|or|ors|ing)\b|\be-?cig(arette)?s?\b|\btobacconists?\b|\bsmokeshops?\b/i,
+  /\b(smoke|smokes|tobacco|cigars?|cigarettes?)\s+(shop|shoppe|store|mart|outlet|depot|emporium)s?\b/i,
 ];
 
 /**
  * True when a venue's name structurally indicates it isn't a real
  * destination — a street segment, parking lot, veterans post, playground,
- * or virtual placeholder — rather than an actual place. Venues that match
+ * or virtual placeholder — or is a vape/smoke shop, rather than an actual
+ * place we list. Venues that match
  * are dropped before insertion — see runner.js, csv-intake.js, server.js.
  */
 export function isIrrelevantVenueName(name) {
   const text = String(name ?? '').trim();
   if (!text) return false;
   return IRRELEVANT_VENUE_NAME_PATTERNS.some(pattern => pattern.test(text));
+}
+
+// A room or sub-area *inside* a facility ("Dance Room", "Multi-Use Room B",
+// "Fitness Room - 2nd Floor", "Gymnasium (Court)", "Ballfield 11") rather
+// than a place in its own right. Only meaningful when the source also names
+// the containing facility — nycparks.js uses it to decide whether to swap in
+// the "(in Hamilton Fish Recreation Center)" parent, which it must NOT do
+// for real sub-places like "Arsenal (in Central Park)" or "Conference House
+// Museum (in Conference House Park)". Whole-name anchored on purpose.
+// Kept close to the room clauses of venue_host_only_name_match() in
+// supabase/migrations/20261212000000_add_venue_host_only.sql.
+const GENERIC_ROOM_PATTERNS = [
+  /^(multi-?use|multi-?purpose|dance|game|fitness|spin|arts? and crafts|community|conference|meeting|activity|weight|exercise|rock climbing wall|golden age|computer|teen|kids|senior|party|program|music|art)\s+(room|classroom|lounge|studio)\b/i,
+  /^(gymnasium|gym|ballroom|auditorium|lobby|classroom|play area|lawn area|athletic (courts?|fields?)|basketball courts?|tennis courts?|ballfield\s*\d+|(indoor |outdoor )?pool|fitness cent(er|re)|weight room)\b/i,
+  /^room\s+\w+$/i,
+];
+
+export function isGenericRoomName(name) {
+  const text = String(name ?? '').trim();
+  if (!text) return false;
+  return GENERIC_ROOM_PATTERNS.some(pattern => pattern.test(text));
 }
 
 // Several scrapers (nycparks.js, moma.js, timeout.js, bbg.js) extract an

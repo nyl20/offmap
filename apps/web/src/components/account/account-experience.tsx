@@ -7,9 +7,11 @@ import type { UserIdentity } from '@supabase/supabase-js';
 
 import { MoonStarsIcon, SunIcon } from '@phosphor-icons/react/ssr';
 
-import { CATEGORY_IDS, type OffmapCategory } from '@offmap/shared';
+import { CATEGORY_IDS, MARKET_SLUGS, MARKETS, type MarketSlug, type OffmapCategory } from '@offmap/shared';
 
+import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { useCategoryOrder } from '@/lib/category-order';
+import { useMarket } from '@/lib/market-context';
 import { getBrowserSupabase } from '@/lib/supabase/client';
 import { setTheme, useTheme, type Theme } from '@/lib/theme';
 import styles from './account-experience.module.css';
@@ -116,6 +118,8 @@ export function AccountExperience({ email, phone, variant = 'page' }: AccountExp
         </div>
       </section>
 
+      <DefaultCitySection />
+
       <CategoryOrderSection />
 
       <section className={styles.section}>
@@ -180,6 +184,49 @@ export function AccountExperience({ email, phone, variant = 'page' }: AccountExp
         )}
       </section>
     </div>
+  );
+}
+
+const CITY_ITEMS = MARKET_SLUGS.map((slug) => ({ key: slug, label: MARKETS[slug].displayName }));
+
+// Edits the city picked at sign-up (profiles.default_market). Saves on
+// click, like the theme toggle — there's nothing to draft with one choice.
+function DefaultCitySection() {
+  const { defaultMarket, saveDefaultMarket } = useMarket();
+  const [pending, setPending] = useState<MarketSlug | null>(null);
+  const [status, setStatus] = useState<{ kind: 'saved' | 'error'; message: string } | null>(null);
+
+  async function handleChange(key: string) {
+    const next = key as MarketSlug;
+    if (next === defaultMarket || pending) return;
+    setPending(next);
+    setStatus(null);
+    try {
+      await saveDefaultMarket(next);
+      setStatus({ kind: 'saved', message: `Saved — OFFMAP will open to ${MARKETS[next].displayName}.` });
+    } catch (err) {
+      setStatus({ kind: 'error', message: err instanceof Error ? err.message : 'Could not save your city.' });
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <section className={styles.section}>
+      <h2 className={styles.sectionTitle}>Your city</h2>
+      <p className={styles.hint}>
+        {defaultMarket
+          ? 'OFFMAP opens to this city whenever you’re signed in. You can still switch cities from the header.'
+          : 'Pick the city OFFMAP opens to whenever you’re signed in.'}
+      </p>
+      <SegmentedToggle
+        items={CITY_ITEMS}
+        activeKey={pending ?? defaultMarket ?? ''}
+        onChange={handleChange}
+        aria-label="Your city"
+      />
+      {status ? <p className={status.kind === 'error' ? styles.error : styles.hint}>{status.message}</p> : null}
+    </section>
   );
 }
 

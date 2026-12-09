@@ -37,7 +37,12 @@
   display: block;
 }
 
+/* Pulled up over the banner. Must be positioned (with a z-index): .banner is
+   position: relative, and positioned boxes paint above non-positioned ones
+   regardless of DOM order — without this the banner image covered the avatar. */
 .identity {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: flex-end;
   gap: 18px;

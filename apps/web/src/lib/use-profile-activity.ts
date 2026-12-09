@@ -16,7 +16,7 @@ import {
   type MyFeedbackPostRow,
   type ProfileRow,
 } from '@offmap/db';
-import { CATEGORIES, resolveDisplayImageUrl, type CategoryMeta, venuePrimaryCategory } from '@offmap/shared';
+import { CATEGORIES, resolveDisplayImageUrl, type CategoryMeta, venuePrimaryCategory, venueRowHasPage } from '@offmap/shared';
 
 import { useAuth } from '@/lib/auth-context';
 import { getBrowserSupabase } from '@/lib/supabase/client';
@@ -44,6 +44,9 @@ export type ProfilePlace = {
   description: string | null;
   statuses: Set<PlaceStatus>;
   photos: ProfilePhoto[]; // the user's own uploads here, newest first
+  // Whether /venue|event/[id] renders. Always true for events; a venue that
+  // has since become host-only with nothing on has no page (venueHasPage).
+  hasPage: boolean;
 };
 
 export type ExplorerLevel = {
@@ -220,6 +223,7 @@ export function useProfileActivity() {
             description: v.description,
             statuses: new Set(),
             photos: [],
+            hasPage: venueRowHasPage(v),
           });
           neighborhoodByKey.set(key, v.neighborhood);
         }
@@ -243,6 +247,7 @@ export function useProfileActivity() {
             description: e.description,
             statuses: new Set(),
             photos: [],
+            hasPage: true,
           });
           neighborhoodByKey.set(key, venue.neighborhood);
         }

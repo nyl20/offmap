@@ -8,3 +8,4 @@ export * from './splash';
 export * from './tokens';
 export * from './types';
 export * from './format';
+export * from './search';

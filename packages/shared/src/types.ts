@@ -21,6 +21,9 @@ export type OffmapVenue = {
   longitude: number | null;
   imageUrl: string | null;
   isPermanent: boolean;
+  isHostOnly: boolean;
+  // Displayable events here that are on now or upcoming, this one included.
+  liveEventCount: number;
 };
 
 export type OffmapEvent = {
@@ -76,7 +79,45 @@ export function toOffmapVenue(row: VenueRow | EventWithVenueRow['venues']): Offm
     longitude: row?.longitude ?? null,
     imageUrl: row?.image_url ?? null,
     isPermanent: row?.is_permanent ?? false,
+    isHostOnly: row?.is_host_only ?? false,
+    liveEventCount: row?.live_event_count ?? 0,
   };
+}
+
+type VenueRoleFields = Pick<OffmapVenue, 'isPermanent' | 'isHostOnly' | 'liveEventCount'>;
+
+// A destination: green map pin, full venue page, save/review/photos.
+export function isPlace(venue: Pick<OffmapVenue, 'isPermanent' | 'isHostOnly'>): boolean {
+  return venue.isPermanent && !venue.isHostOnly;
+}
+
+// Whether /venue/[id] renders: every Place, plus any other venue (a café
+// hosting a book club, a library branch) while something is on there — as
+// a light "event location" page listing what's happening.
+export function venueHasPage(venue: VenueRoleFields): boolean {
+  return isPlace(venue) || venue.liveEventCount > 0;
+}
+
+// Other live events at this event's venue (the event itself excluded), for
+// "N more here" links on event/exhibit cards.
+export function otherEventsAtVenue(venue: Pick<OffmapVenue, 'liveEventCount'>): number {
+  return Math.max(venue.liveEventCount - 1, 0);
+}
+
+// Whether an event/exhibit card should link to its venue: always for a
+// Place, and for any other venue only when it has other things going on
+// (otherwise the venue page would just repeat this one event).
+export function eventCardLinksVenue(venue: VenueRoleFields): boolean {
+  return isPlace(venue) || otherEventsAtVenue(venue) > 0;
+}
+
+// Same rule for a raw venues row (VenueRow / EventVenueRow).
+export function venueRowHasPage(row: {
+  is_permanent: boolean;
+  is_host_only: boolean;
+  live_event_count?: number | null;
+}): boolean {
+  return (row.is_permanent && !row.is_host_only) || (row.live_event_count ?? 0) > 0;
 }
 
 export function toOffmapEvent(row: EventWithVenueRow): OffmapEvent {

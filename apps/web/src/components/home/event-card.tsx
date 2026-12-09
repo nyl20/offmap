@@ -5,7 +5,7 @@ import type { CSSProperties } from 'react';
 import Link from 'next/link';
 import { MapPinIcon } from '@phosphor-icons/react/ssr';
 
-import { formatEventDateTime } from '@offmap/shared';
+import { eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue } from '@offmap/shared';
 import type { OffmapEvent } from '@offmap/shared';
 
 import { CategoryIcon } from '@/lib/icons';
@@ -16,9 +16,11 @@ import styles from '@/components/ui/media-card.module.css';
 type EventCardProps = {
   event: OffmapEvent;
   onFavoriteChange?: (saved: boolean) => void;
+  // On the venue's own page every card is at that venue — don't repeat it.
+  hideVenue?: boolean;
 };
 
-export function EventCard({ event, onFavoriteChange }: EventCardProps) {
+export function EventCard({ event, onFavoriteChange, hideVenue = false }: EventCardProps) {
   const accent = event.category?.accent ?? 'mint';
   const [imageFailed, setImageFailed] = useState(false);
   // Some sources (Resident Advisor in particular) block hotlinking outright
@@ -44,12 +46,36 @@ export function EventCard({ event, onFavoriteChange }: EventCardProps) {
           {!showImage && event.category ? <span className={styles.badge}>{event.category.shortLabel}</span> : null}
         </div>
         <p className={styles.title}>{event.title}</p>
-        <span className={styles.meta}>
-          {formatEventDateTime(event.startTime, event.endTime, event.kind)} · {event.venue.name}
-        </span>
+        <span className={styles.meta}>{formatEventDateTime(event.startTime, event.endTime, event.kind)}</span>
       </Link>
+      {hideVenue ? null : <EventCardVenueLine event={event} />}
       <FavoriteButton kind="event" id={event.id} onChange={onFavoriteChange} />
       <BeenButton kind="event" id={event.id} />
     </div>
+  );
+}
+
+// The venue under an event/exhibit card. Links to the venue when it's a
+// Place, or when other things are on there ("· 3 more here"); otherwise it's
+// plain text — a venue page would only repeat this one event.
+function EventCardVenueLine({ event }: { event: OffmapEvent }) {
+  const { venue } = event;
+  const more = otherEventsAtVenue(venue);
+  if (!eventCardLinksVenue(venue)) {
+    return (
+      <span className={styles.venueLine}>
+        <span className={styles.venueName}>{venue.name}</span>
+      </span>
+    );
+  }
+  return (
+    <Link
+      href={`/venue/${venue.id}`}
+      className={styles.venueLine}
+      aria-label={more > 0 ? `${venue.name}, ${more} more happening here` : venue.name}
+    >
+      <span className={styles.venueName}>{venue.name}</span>
+      {more > 0 ? <span className={styles.venueMore}>· {more} more here</span> : null}
+    </Link>
   );
 }

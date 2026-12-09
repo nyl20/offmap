@@ -33,6 +33,8 @@ export function classifyRow(row) {
 // Upserts a venue via the `upsert_venue` RPC (see offmap/supabase/migrations),
 // which does the PostGIS point construction and COALESCE-based progressive
 // enrichment (never overwrite an already-set value) in one round trip.
+const isRoundedToHundredths = x => Math.abs(x * 100 - Math.round(x * 100)) < 1e-6;
+
 export async function upsertVenue(db, row, classification) {
   const { venue_name: name, venue_address: address, venue_lat: lat, venue_lng: lng, source_name } = row;
 
@@ -66,7 +68,12 @@ export async function upsertVenue(db, row, classification) {
 
   // Write pre-geocoded coords directly — saves Mapbox API calls.
   // Treat scraper-supplied coordinates as fully trusted (confidence 1.0).
-  const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox);
+  // …except coordinates rounded to 2 decimals or fewer (~1 km): Resident
+  // Advisor sends these for some venues (eight Detroit venues arrived at
+  // 42.00,-83.00, in Lake Erie). Treated as missing, so geocode-pending
+  // places the venue from its street address instead.
+  const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox)
+    && !(isRoundedToHundredths(lat) && isRoundedToHundredths(lng));
 
   const { data, error } = await db.rpc('upsert_venue', {
     p_name: name,
@@ -205,11 +212,53 @@ export async function recomputeVenueCanDisplay(db) {
 
 // Promotes venues to is_permanent=true once they've accumulated enough real
 // event history (see supabase/migrations_archive/20261006000000_add_dynamic_venue_permanence.sql).
-// Must run before recomputeVenueCanDisplay, which reads is_permanent.
+// is_permanent now only means "its events may display and the row isn't
+// purged". Whether it's also a Place on the map is is_host_only's job: an
+// evidence-promoted venue stays host-only until it has hosted varied
+// programming (migration 20261213000000_venue_series_evidence.sql).
+// Must run before recomputeVenueHostOnly (which reads permanence_source) and
+// recomputeVenueCanDisplay (which reads is_permanent).
 export async function recomputeVenuePermanence(db) {
   const { data, error } = await db.rpc('recompute_venue_permanence');
   if (error) throw new Error(`recompute_venue_permanence failed: ${error.message}`);
   return data;
+}
+
+// Refreshes venues.live_event_count (displayable events on now or
+// upcoming), which the web app uses for "N more here" links on event cards.
+// pg_cron also runs this every 15 minutes; calling it at the end of a scrape
+// makes new events count straight away. Returns null when the migration
+// hasn't been applied yet, so a run before then just warns.
+export async function refreshVenueLiveEventCounts(db) {
+  const { data, error } = await db.rpc('refresh_venue_live_event_counts');
+  if (error) {
+    if (/refresh_venue_live_event_counts/.test(error.message) && /(does not exist|could not find)/i.test(error.message)) {
+      console.warn('[funnel] refresh_venue_live_event_counts missing — apply supabase/migrations/20261213000000_venue_series_evidence.sql');
+      return null;
+    }
+    throw new Error(`refresh_venue_live_event_counts failed: ${error.message}`);
+  }
+  return data;
+}
+
+// Flags venues that host events but aren't destinations (libraries, rec
+// centers, generic rooms, areas, bare addresses) as is_host_only, so the
+// app keeps showing their events but stops listing them as places. The name
+// rule lives in SQL (venue_host_only_name_match, migration
+// 20261212000000_add_venue_host_only.sql); human-locked rows are skipped.
+// Returns the number of venues whose flag changed, or null when the
+// migration hasn't been applied yet (so a run before the user applies it
+// just warns instead of failing).
+export async function recomputeVenueHostOnly(db) {
+  const { data, error } = await db.rpc('recompute_venue_host_only', { p_dry_run: false });
+  if (error) {
+    if (/recompute_venue_host_only/.test(error.message) && /(does not exist|could not find)/i.test(error.message)) {
+      console.warn('[funnel] recompute_venue_host_only missing — apply supabase/migrations/20261212000000_add_venue_host_only.sql');
+      return null;
+    }
+    throw new Error(`recompute_venue_host_only failed: ${error.message}`);
+  }
+  return data?.length ?? 0;
 }
 
 // Deletes non-permanent venues with zero remaining events — the cleanup

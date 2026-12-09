@@ -166,7 +166,12 @@ export function applyPinnedVenue(rows, venue) {
   return rows.map(r => {
     const ownKey = looksLikeStreetAddress(r.venue_address) ? streetKey(r.venue_address) : null;
     if (ownKey && pinnedKey && ownKey !== pinnedKey) {
-      return { ...r, venue_name: r.venue_name ?? venue.name };
+      if (r.venue_name) return r;
+      // No name of its own at a different address: right for a second
+      // branch of the same gallery/bookstore, wrong for an off-site event
+      // (a bookstore's book club at the public library). Flagged so
+      // genericurl/index.js toEventRow sends event rows to review.
+      return { ...r, venue_name: venue.name, pinned_name_borrowed: true };
     }
     return { ...r, venue_name: venue.name, venue_address: venue.address };
   });

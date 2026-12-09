@@ -32,6 +32,13 @@ export type VenueRow = {
   longitude: number | null;
   venue_opening_hours: string | null;
   is_permanent: boolean;
+  // Hosts events but isn't a destination (library, rec center, generic room,
+  // area/address name): its events show, but it's never listed as a place.
+  is_host_only: boolean;
+  // Displayable events here that are on now or upcoming (exhibitions on
+  // view, events in progress, everything ahead). Refreshed every 15 min by
+  // refresh_venue_live_event_counts() — 20261213000000_venue_series_evidence.sql.
+  live_event_count: number;
   website_url: string | null;
   description: string | null;
   phone: string | null;
@@ -106,6 +113,8 @@ export type EventVenueRow = Pick<
   | 'image_url'
   | 'community_image_path'
   | 'is_permanent'
+  | 'is_host_only'
+  | 'live_event_count'
 >;
 
 export type EventWithVenueRow = EventRow & {
@@ -119,6 +128,8 @@ export type ProfileRow = {
   avatar_url: string | null;
   /** The user's ranked browse categories; null = canonical order. See resolveCategoryOrder(). */
   category_order: string[] | null;
+  /** The city (MarketSlug) the site opens to while signed in; null = never set. */
+  default_market: string | null;
   created_at: string;
 };
 

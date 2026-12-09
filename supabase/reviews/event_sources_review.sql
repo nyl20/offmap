@@ -11,7 +11,7 @@
 
 -- 1. Newly onboarded sources awaiting a decision (content_kind /
 --    min_recheck_hours need 20261203000000_add_exhibitions.sql; candidates
---    from pipelines/discover-art-sources.js carry their venue):
+--    from pipelines/discover-sources.js carry their venue):
 select s.id, s.url, s.content_kind, s.render_mode, s.venue_id, v.name as venue,
        s.platform, s.detection_tier, s.last_error, s.last_error_reason_code, s.created_at
 from event_sources s

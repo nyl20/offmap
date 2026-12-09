@@ -61,13 +61,12 @@ const EVENT_WITH_VENUE_SELECT = `
   venues!inner (
     id, name, address, address_line, city, region, neighborhood,
     website_url, venue_opening_hours, latitude, longitude, image_url,
-    community_image_path, is_permanent
+    community_image_path, is_permanent, is_host_only, live_event_count
   )
 `;
 
 export type GetUpcomingEventsOptions = {
   category?: string;
-  search?: string;
   limit?: number;
   /** Scopes to one market (see @offmap/shared's MARKET_SLUGS) — omit for an
    * explicitly ID-scoped or already geo-scoped caller that doesn't need it. */
@@ -76,7 +75,7 @@ export type GetUpcomingEventsOptions = {
 
 export async function getUpcomingEvents(
   supabase: SupabaseClient,
-  { category, search, limit = 24, market }: GetUpcomingEventsOptions = {}
+  { category, limit = 24, market }: GetUpcomingEventsOptions = {}
 ): Promise<EventWithVenueRow[]> {
   let query = supabase
     .from('events')
@@ -90,12 +89,7 @@ export async function getUpcomingEvents(
   if (category) {
     query = query.contains('categories', [category]);
   }
-  if (search && search.trim()) {
-    query = query.textSearch('search_vector', search.trim(), {
-      type: 'websearch',
-      config: 'english',
-    });
-  }
+  // Text search lives in searchEvents() (stemming, synonyms, categories).
   if (market) {
     query = query.eq('venues.market', market);
   }
@@ -119,17 +113,25 @@ export async function getEventsByIds(
 // opened but not yet closed — a venue page should list a show for its whole
 // run, not only until its opening day. Callers split the two with
 // isOnView() from @offmap/shared.
+const IN_PROGRESS_GRACE_MS = 3 * 60 * 60 * 1000;
+
 export async function getEventsByVenueIds(
   supabase: SupabaseClient,
   venueIds: number[]
 ): Promise<EventWithVenueRow[]> {
   if (venueIds.length === 0) return [];
-  const now = new Date().toISOString();
+  // "Going on" = not over yet: upcoming, exhibitions on view, and events
+  // already in progress (3h grace when end_time is unknown). Same rule as
+  // venues.live_event_count (refresh_venue_live_event_counts), so a venue's
+  // "N more here" count matches what its page lists.
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const graceIso = new Date(now.getTime() - IN_PROGRESS_GRACE_MS).toISOString();
   const { data, error } = await supabase
     .from('events')
     .select(EVENT_WITH_VENUE_SELECT)
     .in('venue_id', venueIds)
-    .or(`start_time.gte.${now},and(event_kind.eq.exhibition,end_time.gte.${now})`)
+    .or(`end_time.gte.${nowIso},and(end_time.is.null,start_time.gte.${graceIso})`)
     .order('is_featured', { ascending: false })
     .order('sort_demoted', { ascending: true })
     .order('start_time', { ascending: true });
@@ -185,7 +187,7 @@ export async function getEventById(
 
 const VENUE_SELECT = `
   id, name, address, address_line, city, region, neighborhood,
-  categories, sub_categories, primary_category, is_permanent, website_url,
+  categories, sub_categories, primary_category, is_permanent, is_host_only, live_event_count, website_url,
   venue_opening_hours, description, phone, image_url, community_image_path,
   rating_avg, rating_count, latitude, longitude, is_featured, market
 `;
@@ -193,7 +195,6 @@ const VENUE_SELECT = `
 export type GetVenuesOptions = {
   onlyGeocoded?: boolean;
   category?: string;
-  search?: string;
   /** Caps to a single page instead of exhaustively paginating — for preview
    * rails/drilldowns that only need a bounded list, not "every venue". */
   limit?: number;
@@ -210,7 +211,7 @@ const PAGE_SIZE = 1000;
 
 function applyVenueFilters(
   supabase: SupabaseClient,
-  { onlyGeocoded, category, search, market }: Pick<GetVenuesOptions, 'onlyGeocoded' | 'category' | 'search' | 'market'>
+  { onlyGeocoded, category, market }: Pick<GetVenuesOptions, 'onlyGeocoded' | 'category' | 'market'>
 ) {
   // is_featured puts manually-pinned venues first within a category; .order('id')
   // after it is required for correctness, not just presentation — without an
@@ -227,6 +228,11 @@ function applyVenueFilters(
     // shows up via that event's own location instead (see getUpcomingEvents/
     // getEventById's embedded venue), never as a standalone place here.
     .eq('is_permanent', true)
+    // …and not a venue that only hosts events (a library branch, a rec
+    // center, a "Multi-Use Room", an area/address name) — its events still
+    // show with their own pins, but it isn't a place people browse to. See
+    // supabase/migrations/20261212000000_add_venue_host_only.sql.
+    .eq('is_host_only', false)
     .order('is_featured', { ascending: false })
     .order('id', { ascending: true });
   if (onlyGeocoded) {
@@ -235,11 +241,7 @@ function applyVenueFilters(
   if (category) {
     query = query.contains('categories', [category]);
   }
-  // venues has no search_vector column (unlike events) — a plain ILIKE on
-  // name is enough for the "search places by name" case this serves.
-  if (search && search.trim()) {
-    query = query.ilike('name', `%${search.trim()}%`);
-  }
+  // Text search lives in searchVenues() below (stemming, synonyms, typos).
   if (market) {
     query = query.eq('market', market);
   }
@@ -248,10 +250,10 @@ function applyVenueFilters(
 
 export async function getVenues(
   supabase: SupabaseClient,
-  { onlyGeocoded = true, category, search, limit, market }: GetVenuesOptions = {}
+  { onlyGeocoded = true, category, limit, market }: GetVenuesOptions = {}
 ): Promise<VenueRow[]> {
   if (limit != null) {
-    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, search, market }).limit(limit);
+    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, market }).limit(limit);
     if (error) throw new Error(`getVenues failed: ${error.message}`);
     return (data ?? []) as unknown as VenueRow[];
   }
@@ -260,7 +262,7 @@ export async function getVenues(
   let from = 0;
 
   while (true) {
-    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, search, market }).range(
+    const { data, error } = await applyVenueFilters(supabase, { onlyGeocoded, category, market }).range(
       from,
       from + PAGE_SIZE - 1
     );
@@ -271,6 +273,61 @@ export async function getVenues(
   }
 
   return rows;
+}
+
+// ── Search ──────────────────────────────────────────────────────────────────
+// The query arrives already split into units by expandQuery() from
+// @offmap/shared (this package can't import it — shared depends on db). The
+// shape is structural, so pass expandQuery's result straight through. The
+// matching and ranking rules live in the RPCs:
+// supabase/migrations/20261215000000_search_vectors_and_rpcs.sql.
+
+export type SearchQueryInput = {
+  text: string;
+  units: { text: string; terms: string[]; categories: string[]; subCategories: string[] }[];
+};
+
+export type SearchOptions = {
+  limit?: number;
+  market?: string;
+};
+
+export async function searchVenues(
+  supabase: SupabaseClient,
+  query: SearchQueryInput,
+  { limit = 24, market }: SearchOptions = {}
+): Promise<VenueRow[]> {
+  const { data, error } = await supabase
+    .rpc('search_venues', { p_query: query.text, p_units: query.units, p_market: market ?? null, p_limit: limit })
+    .select(VENUE_SELECT);
+  if (error) throw new Error(`searchVenues failed: ${error.message}`);
+  return (data ?? []) as unknown as VenueRow[];
+}
+
+/** Just the ids of matching places — for callers that already hold the rows
+ * (Discover's pins) and only need to know which ones the server matched. */
+export async function searchVenueIds(
+  supabase: SupabaseClient,
+  query: SearchQueryInput,
+  { limit = 24, market }: SearchOptions = {}
+): Promise<number[]> {
+  const { data, error } = await supabase
+    .rpc('search_venues', { p_query: query.text, p_units: query.units, p_market: market ?? null, p_limit: limit })
+    .select('id');
+  if (error) throw new Error(`searchVenueIds failed: ${error.message}`);
+  return ((data ?? []) as unknown as { id: number }[]).map((r) => r.id);
+}
+
+export async function searchEvents(
+  supabase: SupabaseClient,
+  query: SearchQueryInput,
+  { limit = 24, market }: SearchOptions = {}
+): Promise<EventWithVenueRow[]> {
+  const { data, error } = await supabase
+    .rpc('search_events', { p_query: query.text, p_units: query.units, p_market: market ?? null, p_limit: limit })
+    .select(EVENT_WITH_VENUE_SELECT);
+  if (error) throw new Error(`searchEvents failed: ${error.message}`);
+  return (data ?? []) as unknown as EventWithVenueRow[];
 }
 
 export async function getVenuesByIds(supabase: SupabaseClient, ids: number[]): Promise<VenueRow[]> {
@@ -390,7 +447,7 @@ export async function getProfile(supabase: SupabaseClient, userId: string): Prom
 export async function updateProfile(
   supabase: SupabaseClient,
   userId: string,
-  patch: Partial<Pick<ProfileRow, 'display_name' | 'avatar_url' | 'category_order'>>
+  patch: Partial<Pick<ProfileRow, 'display_name' | 'avatar_url' | 'category_order' | 'default_market'>>
 ): Promise<ProfileRow> {
   const { data, error } = await supabase.from('profiles').update(patch).eq('id', userId).select().single();
   if (error) throw new Error(`updateProfile failed: ${error.message}`);
