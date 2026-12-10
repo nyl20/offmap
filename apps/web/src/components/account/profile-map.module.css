@@ -9,7 +9,12 @@
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
 }
 
-.map {
+/* Parent-qualified on purpose: Mapbox adds .mapboxgl-map to this element,
+   and its stylesheet sets position: relative at the same specificity as a
+   lone .map. Which one won depended on CSS chunk order — when mapbox-gl.css
+   loaded last, the map lost its absolute fill, collapsed to 0px tall, and
+   (with Mapbox's overflow: hidden) rendered as an empty box. */
+.mapShell > .map {
   position: absolute;
   inset: 0;
 }
