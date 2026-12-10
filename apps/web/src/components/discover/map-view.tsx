@@ -10,9 +10,12 @@ import type { VenueRow } from '@offmap/db';
 
 import { EmptyState } from '@/components/ui/empty-state';
 import { useMarketConfig } from '@/lib/market-context';
+import { adaptMapToPageZoom } from '@/lib/mapbox-page-zoom';
+import { getPageZoom } from '@/lib/page-zoom';
 import type { DirectionsRoute } from '@/lib/directions';
 import { reverseGeocode, type GeocodeSuggestion } from '@/lib/geocoding';
 import { MapToolRail } from './map-tool-rail';
+import { EventPreviewCard, type EventPinPreview } from './event-preview-card';
 import { PointPreviewCard } from './point-preview-card';
 import { RoutePlannerPopup, type PickTarget } from './route-planner-popup';
 import styles from './map-view.module.css';
@@ -76,7 +79,22 @@ export type EventPinStyle = { key: string; kind: 'emoji' | 'logo'; emoji: string
 /** A one-off event's location — never a standalone place, only ever shown
  * as the event's own pin on the map while it's upcoming. Organizer events
  * with a custom pin also use this, even at permanent venues. */
-export type EventPin = { eventId: number; venueId: number; lat: number; lng: number; title: string; pin?: EventPinStyle };
+export type EventPin = {
+  eventId: number;
+  venueId: number;
+  lat: number;
+  lng: number;
+  title: string;
+  pin?: EventPinStyle;
+  /** What its hover card shows (EventPreviewCard). */
+  preview: EventPinPreview;
+};
+
+/** The hover card currently open: a place pin's, or an event pin's. */
+type HoverPreview = { point: { x: number; y: number }; anchor: 'above' | 'below' } & (
+  | { kind: 'venue'; venue: VenueRow }
+  | { kind: 'event'; pin: EventPin }
+);
 
 // Custom organizer pins are canvas-drawn bitmaps registered with the map on
 // demand (styleimagemissing), since symbol text can't render color emoji
@@ -276,15 +294,14 @@ export function MapView({
   const venuesRef = useRef(venues);
   const venuesByIdRef = useRef<Map<number, VenueRow>>(new Map());
   const eventPinsRef = useRef(eventPins);
+  const eventPinsByIdRef = useRef<Map<number, EventPin>>(new Map());
   const pinStylesRef = useRef<Map<string, EventPinStyle>>(new Map());
   const [failed, setFailed] = useState(false);
 
-  const [hoverPreview, setHoverPreview] = useState<{
-    venue: VenueRow;
-    point: { x: number; y: number };
-    anchor: 'above' | 'below';
-  } | null>(null);
-  const hoveredIdRef = useRef<number | null>(null);
+  const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
+  // `venue:<id>` or `event:<id>` — place and event ids are separate
+  // sequences, so a bare number could match the wrong kind of pin.
+  const hoveredIdRef = useRef<string | null>(null);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -376,6 +393,7 @@ export function MapView({
 
   useEffect(() => {
     eventPinsRef.current = eventPins;
+    eventPinsByIdRef.current = new Map(eventPins.map((p) => [p.eventId, p]));
     for (const p of eventPins) if (p.pin) pinStylesRef.current.set(p.pin.key, p.pin);
   }, [eventPins]);
 
@@ -437,6 +455,50 @@ export function MapView({
     // filters overlay; Mapbox already stacks its own attribution control
     // there without conflict.
     map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'bottom-left');
+    adaptMapToPageZoom(map);
+
+    // The Nearby panel (right side on desktop, bottom sheet on mobile) and
+    // the filters bar sit on top of the map, so the canvas's geometric
+    // center is not what the user sees as the middle — with the panel over
+    // the right 380px, the market center (Manhattan) appeared to open over
+    // the Hudson. Camera padding makes every center (initial open, market
+    // switch, cluster zoom, and the "nearby" search, which reads getCenter)
+    // the middle of the uncovered area instead. Elements opt in with
+    // data-map-obstruction and are measured, so this follows the layout.
+    const container = containerRef.current;
+    function updatePadding() {
+      const box = container.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const zoom = getPageZoom(); // rects are on-screen px; Mapbox padding is CSS px
+      const pad = { top: 0, right: 0, bottom: 0, left: 0 };
+      for (const el of document.querySelectorAll('[data-map-obstruction]')) {
+        const r = el.getBoundingClientRect();
+        const top = Math.max(r.top, box.top) - box.top;
+        const bottom = Math.min(r.bottom, box.bottom) - box.top;
+        const left = Math.max(r.left, box.left) - box.left;
+        const right = Math.min(r.right, box.right) - box.left;
+        if (right <= left || bottom <= top) continue; // not over the map
+        if (bottom - top >= box.height * 0.9) {
+          // Full-height column: covers one side.
+          if (left > box.width / 2) pad.right = Math.max(pad.right, box.width - left);
+          else pad.left = Math.max(pad.left, right);
+        } else if (top < box.height / 2) {
+          pad.top = Math.max(pad.top, bottom);
+        } else {
+          pad.bottom = Math.max(pad.bottom, box.height - top);
+        }
+      }
+      map.setPadding({
+        top: Math.round(pad.top / zoom),
+        right: Math.round(pad.right / zoom),
+        bottom: Math.round(pad.bottom / zoom),
+        left: Math.round(pad.left / zoom),
+      });
+    }
+    updatePadding();
+    const paddingObserver = new ResizeObserver(() => updatePadding());
+    paddingObserver.observe(container);
+    for (const el of document.querySelectorAll('[data-map-obstruction]')) paddingObserver.observe(el);
 
     // A pan/zoom in flight means the card's frozen pixel position is about
     // to go stale — closing it here is the technical stand-in for "the user
@@ -767,18 +829,39 @@ export function MapView({
         cancelClose();
         const feature = e.features?.[0];
         const id = feature?.properties?.id as number | undefined;
-        if (id == null || hoveredIdRef.current === id) return;
-        hoveredIdRef.current = id;
+        if (id == null || hoveredIdRef.current === `venue:${id}`) return;
+        hoveredIdRef.current = `venue:${id}`;
         if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
         const point = { x: e.point.x, y: e.point.y };
         const anchor = point.y < TOP_FLIP_THRESHOLD ? 'below' : 'above';
         hoverTimerRef.current = setTimeout(() => {
           const hoveredVenue = venuesByIdRef.current.get(id);
           if (!hoveredVenue) return;
-          setHoverPreview({ venue: hoveredVenue, point, anchor });
+          setHoverPreview({ kind: 'venue', venue: hoveredVenue, point, anchor });
         }, HOVER_DELAY_MS);
       });
-      map.on('mouseleave', 'unclustered-point', () => {
+
+      // Event pins (plain and organizer custom) get the same hover card
+      // behavior, with the event's own card.
+      for (const layer of ['event-point', 'event-custom-pin']) {
+        map.on('mousemove', layer, (e) => {
+          if (isMapInteractionSuspended()) return;
+          cancelClose();
+          const id = e.features?.[0]?.properties?.eventId as number | undefined;
+          if (id == null || hoveredIdRef.current === `event:${id}`) return;
+          hoveredIdRef.current = `event:${id}`;
+          if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+          const point = { x: e.point.x, y: e.point.y };
+          const anchor = point.y < TOP_FLIP_THRESHOLD ? 'below' : 'above';
+          hoverTimerRef.current = setTimeout(() => {
+            const pin = eventPinsByIdRef.current.get(id);
+            if (!pin) return;
+            setHoverPreview({ kind: 'event', pin, point, anchor });
+          }, HOVER_DELAY_MS);
+        });
+      }
+
+      function handlePinMouseLeave() {
         hoveredIdRef.current = null;
         if (hoverTimerRef.current) {
           clearTimeout(hoverTimerRef.current);
@@ -790,7 +873,10 @@ export function MapView({
         // lets a user actually move the mouse onto the card to interact
         // with it instead of it vanishing the moment they leave the pin.
         scheduleClose();
-      });
+      }
+      for (const layer of ['unclustered-point', 'event-point', 'event-custom-pin']) {
+        map.on('mouseleave', layer, handlePinMouseLeave);
+      }
 
       for (const layer of ['clusters', 'unclustered-point', 'event-point', 'event-custom-pin', 'route-line-alt']) {
         // Unguarded, these fight the draw tool's cursor: crossing a pin
@@ -981,6 +1067,7 @@ export function MapView({
     return () => {
       loadedRef.current = false;
       themeObserver.disconnect();
+      paddingObserver.disconnect();
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
       // map.remove() tears down the map's own listeners, but these
@@ -1155,15 +1242,27 @@ export function MapView({
           onMouseEnter={cancelClose}
           onMouseLeave={scheduleClose}
         >
-          <PointPreviewCard
-            venue={hoverPreview.venue}
-            onDismiss={() => setHoverPreview(null)}
-            onOpen={(rect) => {
-              const venue = hoverPreview.venue;
-              setHoverPreview(null);
-              onPointClick(venue, rect);
-            }}
-          />
+          {hoverPreview.kind === 'venue' ? (
+            <PointPreviewCard
+              venue={hoverPreview.venue}
+              onDismiss={() => setHoverPreview(null)}
+              onOpen={(rect) => {
+                const venue = hoverPreview.venue;
+                setHoverPreview(null);
+                onPointClick(venue, rect);
+              }}
+            />
+          ) : (
+            <EventPreviewCard
+              event={hoverPreview.pin.preview}
+              onDismiss={() => setHoverPreview(null)}
+              onOpen={() => {
+                const eventId = hoverPreview.pin.eventId;
+                setHoverPreview(null);
+                onEventPinClick(eventId);
+              }}
+            />
+          )}
         </div>
       ) : null}
     </div>

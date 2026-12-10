@@ -537,7 +537,25 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       const venue = allVenuesById.get(event.venue_id);
       if (!venue || venue.latitude == null || venue.longitude == null) continue;
       seen.add(event.id);
-      pins.push({ eventId: event.id, venueId: event.venue_id, lat: venue.latitude, lng: venue.longitude, title: event.title, pin });
+      pins.push({
+        eventId: event.id,
+        venueId: event.venue_id,
+        lat: venue.latitude,
+        lng: venue.longitude,
+        title: event.title,
+        pin,
+        preview: {
+          title: event.title,
+          startTime: event.start_time,
+          endTime: event.end_time,
+          kind: event.event_kind,
+          imageUrl: event.image_url,
+          categories: event.categories,
+          isFree: event.is_free,
+          venueName: venue.name,
+          area: venue.neighborhood ?? venue.address,
+        },
+      });
     }
     return pins;
   }, [kindFilter, nearbyEvents, venueIds, allVenuesById, organizerPinStyles]);

@@ -5,6 +5,7 @@ import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 
 import { EmptyState } from '@/components/ui/empty-state';
+import { adaptMapToPageZoom } from '@/lib/mapbox-page-zoom';
 import { useMarketConfig } from '@/lib/market-context';
 import type { PlaceStatus, ProfilePlace } from '@/lib/use-profile-activity';
 import { FLAG_OUTLINE_SVG, HEART_OUTLINE_SVG, markerStyleFor } from './profile-map-pins';
@@ -80,6 +81,7 @@ export function ProfileMap({ places, mode, spotlightKey, hoverKey, onPinClick, o
       onBackgroundClickRef.current();
     });
     map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
+    adaptMapToPageZoom(map);
     map.addControl(new mapboxgl.AttributionControl({ compact: true }), 'bottom-right');
     mapRef.current = map;
 

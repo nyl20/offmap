@@ -1,0 +1,49 @@
+/* Additions on top of point-preview-card.module.css, which supplies the
+   card frame (cardOuter / cardInner / face / art / badge / title). */
+
+/* Event titles run long; two lines keeps the date and venue inside the
+   fixed-height card. */
+.title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.when {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text);
+  margin: 2px 12px 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.free {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.where {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin: 0 12px 12px;
+  min-width: 0;
+}
+
+.where svg {
+  flex: none;
+}
+
+.truncate {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

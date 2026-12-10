@@ -46,7 +46,7 @@ export function MapFiltersOverlay({
   const orderedCategories = useSortedByCategoryOrder(CATEGORIES, getCategoryId);
 
   return (
-    <div className={styles.overlay} data-tour="map-filters">
+    <div className={styles.overlay} data-tour="map-filters" data-map-obstruction>
       <div className={styles.topRow}>
         <div className={styles.search}>
           <MagnifyingGlassIcon weight="regular" size={15} />
