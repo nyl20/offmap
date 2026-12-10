@@ -13,8 +13,8 @@
 }
 
 .image {
-  max-width: 90vw;
-  max-height: 90vh;
+  max-width: calc(90vw / var(--page-zoom));
+  max-height: calc(90vh / var(--page-zoom));
   width: auto;
   height: auto;
   object-fit: contain;
@@ -56,7 +56,7 @@
   align-items: center;
   gap: 6px;
   cursor: default;
-  max-width: calc(100vw - 140px);
+  max-width: calc(calc(100vw / var(--page-zoom)) - 140px);
 }
 
 .action {

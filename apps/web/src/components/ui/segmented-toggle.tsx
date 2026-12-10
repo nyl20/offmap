@@ -3,6 +3,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
+import { getPageZoom } from '@/lib/page-zoom';
+
 import styles from './segmented-toggle.module.css';
 
 export type SegmentedToggleItem = {
@@ -39,7 +41,9 @@ export function SegmentedToggle({ items, activeKey, onChange, size = 'md', ...re
       }
       const trackRect = track.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
-      setIndicator({ left: elRect.left - trackRect.left, width: elRect.width });
+      // Rects are on-screen px; the indicator's style is in CSS px.
+      const zoom = getPageZoom();
+      setIndicator({ left: (elRect.left - trackRect.left) / zoom, width: elRect.width / zoom });
     }
     measure();
     window.addEventListener('resize', measure);

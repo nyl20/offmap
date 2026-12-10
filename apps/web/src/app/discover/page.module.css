@@ -1,3 +1,3 @@
 .wrap {
-  height: calc(100dvh - var(--header-height));
+  height: calc(calc(100dvh / var(--page-zoom)) - var(--header-height));
 }

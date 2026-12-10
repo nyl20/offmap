@@ -8,6 +8,7 @@ import type { VenueRow } from '@offmap/db';
 import { venuePrimaryCategory } from '@offmap/shared';
 
 import { CategoryIcon } from '@/lib/icons';
+import { getPageZoom } from '@/lib/page-zoom';
 import styles from './card-expand-overlay.module.css';
 
 // Must stay in sync with the durations declared in card-expand-overlay.module.css
@@ -30,12 +31,14 @@ const SIDE_PADDING = 24;
 // (see detail-hero.module.css's full-bleed, ~16/7 aspect hero) rather than
 // measuring the not-yet-mounted real DOM — that's what keeps this transition
 // decoupled from Next's async route rendering. See the plan's scope note.
-function computeDestRect() {
-  const viewportWidth = window.innerWidth;
+// All in CSS px: window.innerWidth/innerHeight are on-screen px under the
+// page zoom (lib/page-zoom.ts), so they're converted first.
+function computeDestRect(zoom: number) {
+  const viewportWidth = window.innerWidth / zoom;
   const contentWidth = Math.min(viewportWidth, CONTAINER_MAX_WIDTH) - SIDE_PADDING * 2;
   const left = (viewportWidth - contentWidth) / 2;
   const top = HEADER_HEIGHT + 24;
-  const height = Math.min(contentWidth * (7 / 16), window.innerHeight - top - 40);
+  const height = Math.min(contentWidth * (7 / 16), window.innerHeight / zoom - top - 40);
   return { top, left, width: contentWidth, height };
 }
 
@@ -60,15 +63,23 @@ export function CardExpandOverlay({ target, onFinished }: CardExpandOverlayProps
   useEffect(() => {
     const el = elRef.current;
     if (!el) return;
-    const dest = computeDestRect();
+    const zoom = getPageZoom();
+    const dest = computeDestRect(zoom);
+    // originRect came from getBoundingClientRect (on-screen px).
+    const origin = {
+      left: originRect.left / zoom,
+      top: originRect.top / zoom,
+      width: originRect.width / zoom,
+      height: originRect.height / zoom,
+    };
 
     // FLIP "invert" step: the element is laid out at full destination size,
     // then an initial transform makes it visually match the small origin
     // rect — a following frame clears the transform so the already-attached
     // CSS transition animates it out to identity/full size.
-    el.style.transform = `translate(${originRect.left - dest.left}px, ${originRect.top - dest.top}px) scale(${
-      originRect.width / dest.width
-    }, ${originRect.height / dest.height})`;
+    el.style.transform = `translate(${origin.left - dest.left}px, ${origin.top - dest.top}px) scale(${
+      origin.width / dest.width
+    }, ${origin.height / dest.height})`;
     el.style.borderRadius = '18px';
 
     const raf = requestAnimationFrame(() => {
@@ -111,7 +122,7 @@ export function CardExpandOverlay({ target, onFinished }: CardExpandOverlayProps
     return () => clearTimeout(timer);
   }, [phase, onFinished]);
 
-  const dest = computeDestRect();
+  const dest = computeDestRect(getPageZoom());
   const fading = phase === 'fade';
 
   return (

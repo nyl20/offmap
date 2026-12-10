@@ -1,5 +1,5 @@
 .signedOut {
-  min-height: calc(100dvh - var(--header-height));
+  min-height: calc(calc(100dvh / var(--page-zoom)) - var(--header-height));
   display: flex;
   align-items: center;
   justify-content: center;

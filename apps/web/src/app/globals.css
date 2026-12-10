@@ -156,6 +156,27 @@ body {
   padding: 0;
 }
 
+/* Default page scale: the site is designed to be viewed at 125% on desktop.
+   Only from 1300px up — that's where 125% browser zoom still leaves more
+   than 1040 CSS px (the widest layout breakpoint), so CSS zoom here gives
+   exactly what browser zoom would. Narrower screens stay at 100%.
+   Under zoom, viewport units are scaled too: divide them by --page-zoom
+   (e.g. calc(100dvh / var(--page-zoom))). JS that measures positions and
+   writes them into styles converts with getPageZoom() (lib/page-zoom.ts). */
+:root {
+  --page-zoom: 1;
+}
+
+@media (min-width: 1300px) {
+  :root {
+    --page-zoom: 1.25;
+  }
+}
+
+html {
+  zoom: var(--page-zoom);
+}
+
 body {
   background: var(--color-bg);
   color: var(--color-text);

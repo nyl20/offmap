@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { getPageZoom } from '@/lib/page-zoom';
+
 import styles from './trend-chart.module.css';
 
 export type TrendPoint = { day: string; value: number };
@@ -79,7 +81,8 @@ export function TrendChart({ label, points, stale = false }: TrendChartProps) {
   function indexFromClientX(clientX: number) {
     const rect = wrapRef.current?.getBoundingClientRect();
     if (!rect || points.length === 0) return null;
-    const rel = (clientX - rect.left - LEFT) / geo.innerW;
+    // clientX/rect are on-screen px; LEFT and geo come from CSS px (ResizeObserver).
+    const rel = ((clientX - rect.left) / getPageZoom() - LEFT) / geo.innerW;
     return Math.min(points.length - 1, Math.max(0, Math.round(rel * (points.length - 1))));
   }
 

@@ -23,7 +23,7 @@
   display: flex;
   align-items: baseline;
   gap: 0.25em;
-  font-size: clamp(2rem, 6vw, 4.5rem);
+  font-size: clamp(2rem, calc(6vw / var(--page-zoom)), 4.5rem);
   font-weight: 700;
   color: #fff;
 }
@@ -47,6 +47,11 @@
   position: absolute;
   inset: 0;
   white-space: nowrap;
+  /* Fallback fill if a pattern still hasn't loaded when its word comes up
+     (the preload in intro-splash.tsx gives up after a few seconds): the
+     color layer is clipped to the text too, so the word shows plain white
+     instead of being invisible. The image paints over it once loaded. */
+  background-color: #fff;
   background-size: cover;
   background-position: center;
   -webkit-background-clip: text;

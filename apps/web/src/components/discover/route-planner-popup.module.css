@@ -16,7 +16,7 @@
 .popup {
   z-index: 60;
   width: min(380px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(calc(100vh / var(--page-zoom)) - 32px);
   overflow-y: auto;
   background: var(--color-bg-elevated);
   border-radius: var(--radius-lg);

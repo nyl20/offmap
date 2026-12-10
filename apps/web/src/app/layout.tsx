@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
 
+import { SPLASH_SESSION_SEEN_KEY } from '@offmap/shared';
+
 import { PageTransitionProvider } from '@/components/layout/page-transition-provider';
 import { SiteHeader } from '@/components/layout/site-header';
 import { IntroSplash } from '@/components/splash/intro-splash';
+import { SPLASH_PATTERNS } from '@/components/splash/splash-patterns';
 import { TourProvider } from '@/components/tour/tour-provider';
 import { AuthProvider } from '@/lib/auth-context';
 import { CategoryOrderProvider } from '@/lib/category-order';
@@ -35,12 +38,25 @@ const THEME_INIT_SCRIPT = `
 // splash this session never gets a flash of it on a plain refresh (see
 // IntroSplash / globals.css). sessionStorage, not localStorage — cleared
 // when the tab/browser closes, so a fresh open replays the splash.
+// Otherwise (the splash is about to play) it starts downloading the word
+// patterns right away, during HTML parsing, instead of after hydration —
+// returning visitors don't pay for that download.
 const SPLASH_INIT_SCRIPT = `
   (function () {
     try {
-      if (sessionStorage.getItem('offmap-intro-splash-seen') === 'true') {
+      if (sessionStorage.getItem(${JSON.stringify(SPLASH_SESSION_SEEN_KEY)}) === 'true') {
         document.documentElement.dataset.splashSeen = 'true';
+        return;
       }
+    } catch (e) {}
+    try {
+      ${JSON.stringify(Object.values(SPLASH_PATTERNS))}.forEach(function (href) {
+        var link = document.createElement('link');
+        link.rel = 'preload';
+        link.as = 'image';
+        link.href = href;
+        document.head.appendChild(link);
+      });
     } catch (e) {}
   })();
 `;
@@ -56,6 +72,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: SPLASH_INIT_SCRIPT }} />
+        {/* The server now renders the splash's black screen up front, and
+            only JavaScript ever removes it — never trap a no-JS visitor. */}
+        <noscript>
+          <style>{'#intro-splash-root { display: none; }'}</style>
+        </noscript>
       </head>
       <body>
         <IntroSplash />

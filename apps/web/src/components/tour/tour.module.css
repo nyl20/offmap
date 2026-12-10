@@ -47,7 +47,7 @@
   position: fixed;
   top: 0;
   left: 0;
-  width: min(360px, calc(100vw - 24px));
+  width: min(360px, calc(calc(100vw / var(--page-zoom)) - 24px));
   padding: 16px 18px 14px;
   background: var(--color-bg-sheet);
   color: var(--color-text);

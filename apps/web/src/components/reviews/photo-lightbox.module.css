@@ -16,7 +16,7 @@
   flex-direction: column;
   width: 100%;
   max-width: 480px;
-  max-height: 90vh;
+  max-height: calc(90vh / var(--page-zoom));
   background: var(--color-bg-sheet);
   border-radius: var(--radius-lg);
   overflow: hidden;

@@ -11,8 +11,33 @@ import styles from './intro-splash.module.css';
 const FINAL_HOLD_MS = 244; // 65% of 375ms (the already-25%-faster value) — a further 35% faster.
 const LAST_SWAP_INDEX = SPLASH_SWAP_COUNT - 1;
 const FALLBACK_TRAVEL_PX = 48; // used only for the one frame before the real stage height is measured
+// Longest the black screen waits for the word patterns before the reel
+// starts anyway (words then fall back to plain white, see .word in the CSS).
+const PRELOAD_MAX_WAIT_MS = 2500;
 
-type Phase = 'playing' | 'finishing' | 'done';
+// 'loading' is what the server renders: a plain black screen, so a first-time
+// visitor never sees the page underneath before the splash mounts. A visitor
+// who already saw it this session has it hidden before paint by
+// SPLASH_INIT_SCRIPT + globals.css, then unmounted on hydration.
+type Phase = 'loading' | 'playing' | 'finishing' | 'done';
+
+// Each word is painted only by its pattern (background-clip: text), so a word
+// whose image hasn't arrived yet is invisible. Wait for all of them first.
+function preloadPatterns(): Promise<void> {
+  const all = Promise.all(
+    Object.values(SPLASH_PATTERNS).map(
+      (src) =>
+        new Promise<void>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          img.src = src;
+        }),
+    ),
+  ).then(() => undefined);
+  const cap = new Promise<void>((resolve) => setTimeout(resolve, PRELOAD_MAX_WAIT_MS));
+  return Promise.race([all, cap]);
+}
 
 /** Dispatched on window when the splash finishes, so first-visit tours can wait for it. */
 export const SPLASH_DONE_EVENT = 'offmap:splash-done';
@@ -37,8 +62,8 @@ function markSeen() {
 }
 
 export function IntroSplash() {
-  const [skip, setSkip] = useState(true);
-  const [phase, setPhase] = useState<Phase>('playing');
+  const [skip, setSkip] = useState(false);
+  const [phase, setPhase] = useState<Phase>('loading');
   const [swapIndex, setSwapIndex] = useState(0);
   const [exiting, setExiting] = useState<{ key: number; word: SplashWord; durationMs: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -49,11 +74,12 @@ export function IntroSplash() {
   // this is a continuous reel, not a fade: each word has to travel exactly
   // far enough to fully clear the window, no more and no less, or the
   // "strip" look breaks (gaps, or a leftover sliver of the previous word
-  // still inside the window at the edge). Depends on `skip`: this markup
-  // doesn't exist at all until `skip` flips to false (see below), so
-  // wordStageRef is still null on the first commit — without this
-  // dependency the ref never gets measured and travelPx stays stuck at the
-  // FALLBACK_TRAVEL_PX guess for the entire splash.
+  // still inside the window at the edge). Depends on `loading`: this markup
+  // doesn't exist until the patterns have loaded, so wordStageRef is still
+  // null on the first commits — without this dependency the ref never gets
+  // measured and travelPx stays stuck at the FALLBACK_TRAVEL_PX guess for
+  // the entire splash.
+  const loading = phase === 'loading';
   useLayoutEffect(() => {
     const el = wordStageRef.current;
     if (!el) return;
@@ -62,15 +88,30 @@ export function IntroSplash() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [skip]);
+  }, [skip, loading]);
 
-  useEffect(() => {
-    // localStorage doesn't exist during SSR, so `skip` must start `true` to
-    // match the server-rendered markup and only flip post-mount — the
-    // standard pattern for avoiding a hydration mismatch on client-only
-    // storage reads (same reasoning as next-themes and similar libraries).
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSkip(readSeen());
+  // Layout effect, not a plain effect: it runs before paint. sessionStorage
+  // doesn't exist during SSR, so the server always renders the black
+  // 'loading' screen and the seen check has to happen post-mount to avoid a
+  // hydration mismatch. A returning visitor never sees that black screen: it
+  // is hidden before first paint by SPLASH_INIT_SCRIPT (layout.tsx) +
+  // globals.css, and this unmounts it before the next paint — which also
+  // covers dev, where Strict Mode's remount clears the data-splash-seen
+  // attribute the inline script set (see Next's "preventing flash before
+  // hydration" guide).
+  useLayoutEffect(() => {
+    if (readSeen()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSkip(true);
+      return;
+    }
+    let cancelled = false;
+    preloadPatterns().then(() => {
+      if (!cancelled) setPhase('playing');
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -126,6 +167,7 @@ export function IntroSplash() {
       className={`${styles.root} ${phase === 'finishing' ? styles.finishing : ''}`}
       style={{ '--fade-ms': `${SPLASH_FINAL_FADE_MS}ms` } as CSSProperties}
     >
+      {!loading && (
       <div className={styles.textRow}>
         <span>Touch</span>
         <span
@@ -162,6 +204,7 @@ export function IntroSplash() {
           </span>
         </span>
       </div>
+      )}
     </div>
   );
 }

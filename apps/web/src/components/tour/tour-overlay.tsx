@@ -3,6 +3,8 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
+import { getPageZoom } from '@/lib/page-zoom';
+
 import type { TourDef } from './tours';
 import styles from './tour.module.css';
 
@@ -49,9 +51,19 @@ function isVisible(el: Element): boolean {
 // The layout viewport that position: fixed resolves against. Not
 // window.innerWidth/innerHeight: on mobile, any horizontal overflow inflates
 // those (the page zooms out to fit), which would dock the popover off-screen.
+// Everything here is converted to CSS px, the units the spotlight and popover
+// styles are written in: under the page zoom (lib/page-zoom.ts) clientWidth
+// and getBoundingClientRect() report on-screen px.
 function viewportSize() {
   const root = document.documentElement;
-  return { vw: root.clientWidth, vh: root.clientHeight };
+  const zoom = getPageZoom();
+  return { vw: root.clientWidth / zoom, vh: root.clientHeight / zoom };
+}
+
+function cssRect(el: Element) {
+  const r = el.getBoundingClientRect();
+  const zoom = getPageZoom();
+  return { top: r.top / zoom, left: r.left / zoom, bottom: r.bottom / zoom, right: r.right / zoom, height: r.height / zoom };
 }
 
 function prefersReducedMotion(): boolean {
@@ -62,17 +74,18 @@ function prefersReducedMotion(): boolean {
 // under the sticky header. Only scrolls when the target isn't already fully
 // visible, so steps in the header or on the fixed-height map don't jump.
 function scrollIntoViewIfNeeded(el: Element) {
-  const r = el.getBoundingClientRect();
+  const r = cssRect(el);
   const { vh } = viewportSize();
   const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-height')) || 72;
   if (r.top >= header && r.bottom <= vh - MARGIN) return;
   const fits = r.height < vh - header - 2 * GAP - 160;
   const offset = fits ? (vh + header - r.height) / 2 : header + GAP;
-  window.scrollTo({ top: window.scrollY + r.top - offset, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  // scrollY is on-screen px, so the CSS-px distance is scaled back up.
+  window.scrollTo({ top: window.scrollY + (r.top - offset) * getPageZoom(), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
 }
 
 function spotlightRect(el: Element, vw: number, vh: number): Rect {
-  const r = el.getBoundingClientRect();
+  const r = cssRect(el);
   // Clipped to the viewport so a target taller than the screen still gets a
   // visible edge on every side.
   const top = Math.max(r.top - SPOT_PAD, 4);

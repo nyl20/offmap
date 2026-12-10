@@ -52,3 +52,5 @@ apps/*/android
 # Supabase CLI local cache
 supabase/.temp/
 supabase/.branches/
+.vercel
+.env*
