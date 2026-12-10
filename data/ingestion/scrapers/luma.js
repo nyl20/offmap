@@ -43,6 +43,46 @@ const LUMA_FALLBACK = {
 
 const FALLBACK_CITY    = { nyc: 'New York City',  'metro-detroit': 'Detroit' };
 const FALLBACK_ADDRESS = { nyc: 'New York, NY',   'metro-detroit': 'Detroit, MI' };
+// City-level pin for an event whose address Luma hides until you register
+// (geo_address_info.mode = 'obfuscated'). Matches the existing "New York" /
+// "Detroit" rows, which venue_host_only_name_match() treats as an area
+// pin, not a place. NOT the neighborhood: "SoHo", "Glendale", "Rose Hill"
+// aren't in that rule, so each became a public "place" (2026-12-10 cleanup).
+const AREA_PIN = {
+  nyc:             { name: 'New York', address: 'New York, New York' }, // = venue 33448's key
+  'metro-detroit': { name: 'Detroit',  address: 'Detroit, MI' },
+};
+
+/**
+ * The venue for a Luma event, from geo_address_info. When the address is
+ * shown, `address` is the place's own name ("Lightning Society", "UnionDocs")
+ * or a bare street address ("166 Crosby St 11th floor"), and `full_address`
+ * is "<address>, <street>, <city>, <ST> <zip>, USA".
+ *
+ * This used to use `sublocality` — the neighborhood — as the venue name for
+ * every event, so all Luma events in SoHo were merged into one "SoHo" venue,
+ * whatever building they were in.
+ */
+export function lumaVenueFields(geo, marketSlug) {
+  const shown = geo?.mode !== 'obfuscated' && geo?.address?.trim();
+  if (!shown) {
+    const pin = AREA_PIN[marketSlug] ?? { name: FALLBACK_CITY[marketSlug], address: FALLBACK_ADDRESS[marketSlug] };
+    return { venue_name: pin.name, venue_address: pin.address, venue_city: null, area_pin: true };
+  }
+  const name = geo.address.trim();
+  const full = String(geo.full_address ?? '').trim();
+  // Drop the leading "<name>, " so the address is the street address —
+  // unless the "name" IS the street address ("166 Crosby St 11th floor").
+  const street = !/^\d/.test(name) && full.toLowerCase().startsWith(name.toLowerCase() + ',')
+    ? full.slice(name.length + 1).trim()
+    : full;
+  return {
+    venue_name:    name,
+    venue_address: street || geo.city_state || FALLBACK_ADDRESS[marketSlug],
+    venue_city:    geo.city ?? null,
+    area_pin:      false,
+  };
+}
 
 function formatPrice(ticketInfo) {
   if (!ticketInfo || ticketInfo.is_free) return null;
@@ -95,9 +135,8 @@ function normalizeEvent(entry, marketSlug, marketConfig, details = null) {
   const lng    = coord?.longitude ? parseFloat(coord.longitude) : null;
   const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox);
 
-  // geo_address_info gives city-level info; sublocality = neighborhood
   const geo    = e.geo_address_info;
-  const addr   = geo?.city_state ?? FALLBACK_ADDRESS[marketSlug];
+  const venue  = lumaVenueFields(geo, marketSlug);
 
   // Build a canonical lu.ma event URL
   const sourceUrl = e.url
@@ -111,13 +150,15 @@ function normalizeEvent(entry, marketSlug, marketConfig, details = null) {
   return {
     title:         e.name,
     external_id:   e.api_id ?? null,
-    venue_name:    geo?.sublocality ?? geo?.city ?? FALLBACK_CITY[marketSlug],
-    venue_address: addr,
-    venue_city:    geo?.city ?? null,
+    venue_name:    venue.venue_name,
+    venue_address: venue.venue_address,
+    venue_city:    venue.venue_city,
     venue_region:  geo?.region_short ?? geo?.region ?? null,
     venue_country: geo?.country_code ?? 'US',
-    venue_lat:     hasCoords ? lat : null,
-    venue_lng:     hasCoords ? lng : null,
+    // A hidden address's coordinate is approximate — don't pin the city
+    // row to it.
+    venue_lat:     hasCoords && !venue.area_pin ? lat : null,
+    venue_lng:     hasCoords && !venue.area_pin ? lng : null,
     start_time:    start.toISOString(),
     end_time:      end ? end.toISOString() : null,
     timezone:      e.timezone ?? marketConfig.timezone,
@@ -126,9 +167,11 @@ function normalizeEvent(entry, marketSlug, marketConfig, details = null) {
     price_text:    formatPrice(ticketInfo),
     is_free:       ticketInfo?.is_free ?? false,
     image_url:     e.cover_url ?? null,
-    venue_website_url: host?.website ?? null,
-    venue_image_url:   host?.avatar_url ?? null,
-    venue_description: host?.bio_short ?? null,
+    // No venue_website_url / venue_image_url / venue_description: the only
+    // ones Luma offers are the HOST's (website, avatar, bio), and the host
+    // is the organizer, not the place — "SoHo" got doors.nyc, "Glendale"
+    // got the NYC Disc Golf Association, The Met would have got
+    // nyphilosophy.org. enrich-venues fills real venue websites.
     source_url:    sourceUrl,
     source_name:   'Luma',
     confidence_score: 0.8,

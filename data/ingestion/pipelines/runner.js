@@ -3,6 +3,8 @@ import { DEFAULT_MARKET_SLUG, isMarketSlug, getMarket } from '../config/markets.
 import { upsertVenue, insertEvent, classifyRow, purgePastEvents, purgeOrphanedTemporaryVenues, recomputeCanDisplay, recomputeDuplicateGroups, recomputeCompletenessScores, recomputeVenueCompletenessScores, mergeDuplicateVenues, recomputeVenuePermanence, recomputeVenueHostOnly, recomputeVenueCanDisplay, refreshVenueLiveEventCounts, mergeCrossNameDuplicateVenues, queueLowConfidenceVenueDuplicates } from '../db/funnel.js';
 import { geocodePendingVenues, backfillNeighborhoods, backfillAddressDetails } from '../geocoding/mapbox.js';
 import { enrichVenuesFromWebsite } from '../db/enrich-venues.js';
+import { checkVenueClosures } from '../db/venue-closure.js';
+import { classifyVenuePoiTypes } from '../db/venue-poi-type.js';
 import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
 import { removeCanceledEvent } from '../db/canceled-events.js';
 import * as reddit        from '../scrapers/reddit.js';
@@ -219,6 +221,15 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
             if (row.phone)       extra.phone        = row.phone;
             const { error: extraErr } = await db.from('venues').update(extra).eq('id', venueId);
             if (extraErr) throw new Error(extraErr.message);
+            // Record that a venue-level source defines this place (outranks
+            // event evidence/legacy; never downgrades curated). upsert_venue
+            // reads it to stop event categories accumulating on the venue —
+            // see 20261217000000_venue_categories_not_from_events.sql.
+            const { error: srcErr } = await db.from('venues')
+              .update({ permanence_source: 'venue_scraper' })
+              .eq('id', venueId)
+              .or('permanence_source.is.null,permanence_source.in.(legacy,evidence,organizer)');
+            if (srcErr) throw new Error(srcErr.message);
 
             summary.inserted++;
           } catch (rowErr) {
@@ -393,6 +404,15 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   // pool) silently skipped duplicate-venue merging, completeness scoring,
   // and the can_display gate every time it happened — see
   // enrichVenuesFromWebsite's own doc comment in db/enrich-venues.js.
+  //
+  // Closure check first: it clears links to lapsed domains now serving spam,
+  // which enrichment would otherwise scrape for a description and logo.
+  // Capped per run; each venue is rechecked every 90 days. Only queues
+  // review flags — see db/venue-closure.js and `npm run audit-venue-closures`.
+  console.log('\n[closures] checking venue websites for closures…');
+  const closureResult = await runStage('checkVenueClosures', () => checkVenueClosures(db, { limit: 150 }));
+  if (closureResult) console.log(`[closures] checked ${closureResult.checked}, ${closureResult.newFlags} new review flag(s) — npm run audit-venue-closures -- --report`);
+
   console.log('\n[enrich] enriching venues from their websites…');
   const webResult = await runStage('enrichVenuesFromWebsite', () => enrichVenuesFromWebsite(db));
   if (webResult) console.log(`[enrich] ${webResult.enriched} enriched, ${webResult.skipped} skipped`);
@@ -411,6 +431,15 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   console.log('[runner] recomputing venue permanence (pre-merge)…');
   const preMergePermanenceCount = await runStage('recomputeVenuePermanence (pre-merge)', () => recomputeVenuePermanence(db));
   if (preMergePermanenceCount != null) console.log(`[runner] ${preMergePermanenceCount} venue(s) promoted to permanent`);
+
+  // Business type (restaurant/café/bar) of event-derived places, from Mapbox
+  // Search Box — read by recompute_venue_host_only just below. 100 per run,
+  // each rechecked every 180 days. See db/venue-poi-type.js.
+  if (!skipGeocode) {
+    console.log('[runner] checking business types of event-derived places…');
+    const poiResult = await runStage('classifyVenuePoiTypes', () => classifyVenuePoiTypes(db, { limit: 100 }));
+    if (poiResult) console.log(`[runner] checked ${poiResult.checked}, matched ${poiResult.matched}, ${poiResult.hostOnly} are restaurants/cafés/bars to show as event locations`);
+  }
 
   // Name-based "hosts events but isn't a place" flag — see recomputeVenueHostOnly.
   // Runs again after the merges below, since a merge can rename the winner.

@@ -6,6 +6,10 @@ import {
   findGenericMunicipalFacilityVenues,
   findNeighborhoodPlaceholderVenues,
   findGenericSingleCategoryShopVenues,
+  findParkMeetingPointVenues,
+  findOsmCommunityCentreLeftovers,
+  findUnpinnedEventSources,
+  findPendingDuplicateCandidates,
   deleteVenues,
 } from '../db/venue-quality.js';
 
@@ -24,7 +28,7 @@ function printVenue(v) {
 const db = getDb();
 
 const irrelevant = await findIrrelevantNamedVenues(db);
-console.log(`\n=== Street segments / parking lots / veterans posts / playgrounds / virtual placeholders: ${irrelevant.length} ===`);
+console.log(`\n=== Names isIrrelevantVenueName blocks (street segments, parking lots, veterans posts, playgrounds, YMCAs, senior centers, community boards, …): ${irrelevant.length} ===`);
 irrelevant.forEach(printVenue);
 if (!commit) {
   console.log('\nDry run only — re-run with --commit to delete these.');
@@ -52,3 +56,19 @@ neighborhoods.forEach(printVenue);
 const shops = await findGenericSingleCategoryShopVenues(db);
 console.log(`\n=== Generic single-category OSM shops/craft studios (report only — mixes real destinations with junk, review by name): ${shops.length} ===`);
 shops.forEach(printVenue);
+
+const meetingPoints = await findParkMeetingPointVenues(db);
+console.log(`\n=== Park meeting points holding NYC Parks events (report only — npm run repoint-nycparks-rooms, or add to PARENTLESS_MEETING_POINT_PARKS): ${meetingPoints.length} ===`);
+meetingPoints.forEach(printVenue);
+
+const ccLeftovers = await findOsmCommunityCentreLeftovers(db);
+console.log(`\n=== OSM community-centre leftovers, never had an event (report only — review by name): ${ccLeftovers.length} ===`);
+ccLeftovers.forEach(printVenue);
+
+const unpinned = await findUnpinnedEventSources(db);
+console.log(`\n=== Active event sources with no pinned venue (pin single-venue sites): ${unpinned.length} ===`);
+for (const s of unpinned) console.log(`  [source ${s.id}] ${s.url} (${s.platform ?? 'generic'})`);
+
+const dupes = await findPendingDuplicateCandidates(db);
+console.log(`\n=== Unreviewed near-duplicate venue pairs: ${dupes.length} ===`);
+for (const d of dupes) console.log(`  [${d.id}] ${d.similarity?.toFixed(2)}  #${d.a?.id} ${d.a?.name}  ⇄  #${d.b?.id} ${d.b?.name}  — ${d.a?.address}`);

@@ -1,5 +1,6 @@
-import fetch from 'node-fetch';
 import { splitUSAddress } from './utils.js';
+import { queryOverpass } from './lib/overpass.js';
+import { isBlockedWebsite } from '../db/blocked-websites.js';
 import { enrichVenue } from './local-spots/enrichVenue.js';
 import { getMarket, inBbox } from '../config/markets.js';
 
@@ -12,7 +13,6 @@ export const envKey    = null;
 export const venueOnly = true;
 export const markets   = ['nyc', 'metro-detroit']; // OSM/Overpass is a global dataset, not city-scoped
 
-const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 const FALLBACK_ADDRESS = { nyc: 'New York, NY', 'metro-detroit': 'Detroit, MI' };
 
 // Craft/shop are the two generic, overloaded category hints below — unlike
@@ -118,10 +118,25 @@ function extractAddress(tags, marketSlug) {
   return { line, city, region, postal, full };
 }
 
+// A shop/gallery/arts centre that OSM also marks as religious — a Christian
+// or Catholic bookstore, a Judaica shop, an Orthodox church's gift shop, a
+// Christian Science Reading Room (all tagged shop=books + religion=*) — is
+// not a place we list (product decision 2026-12-10). Museums are exempt:
+// the Jewish Museum, Living Torah Museum and Museum of Catholic Art are
+// destinations. Catches the ones whose names don't give it away
+// ("Chinese Christian Herald Crusades", "Saint Pauls Gifts & Books"), which
+// isIrrelevantVenueName can't.
+function isReligiousNonMuseum(tags) {
+  if (tags.tourism === 'museum') return false;
+  if (tags.amenity === 'place_of_worship') return true;
+  return Boolean(tags.religion) && tags.religion !== 'none';
+}
+
 function normalizeVenue(el, marketSlug, bboxConfig) {
   const tags = el.tags ?? {};
   const name = tags.name?.trim();
   if (!name) return null;
+  if (isReligiousNonMuseum(tags)) return null;
 
   const lat = el.type === 'node' ? el.lat  : el.center?.lat;
   const lng = el.type === 'node' ? el.lon  : el.center?.lon;
@@ -156,28 +171,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export async function fetchVenues(marketSlug = 'nyc') {
   const bboxConfig = getMarket(marketSlug).coreBbox;
-  const res = await fetch(OVERPASS_URL, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body:    `data=${encodeURIComponent(buildQuery(bboxConfig))}`,
-  });
-
-  if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-
-  const { elements = [], remark } = await res.json();
+  // queryOverpass falls back through mirrors and throws on ban/error bodies
+  // (overpass-api.de answers a banned IP with HTTP 200 + {"error": ...}).
+  // It also logs a `remark`, which is how Overpass signals a truncated
+  // result under load (e.g. the large shop=* filters cut off while the
+  // craft=* ones came through — observed in production).
+  const { elements } = await queryOverpass(buildQuery(bboxConfig), { label: 'local-spots' });
   if (!elements.length) {
     console.warn(`[local-spots] 0 elements returned for ${marketSlug} — Overpass may be rate-limited`);
   }
-  // Overpass can return a truncated result set under load without an HTTP
-  // error — it signals this via `remark` rather than failing outright, so a
-  // silent partial response (e.g. the 5 large `shop=*` filters getting cut
-  // off while the smaller `craft=*` filters came through fine — observed in
-  // production) would otherwise look like a clean, complete run.
-  if (remark) {
-    console.warn(`[local-spots] Overpass remark (possible truncation): ${remark}`);
-  }
 
   const venues = elements.map(el => normalizeVenue(el, marketSlug, bboxConfig)).filter(Boolean);
+
+  // Drop websites whose domain lapsed and now serves spam (see
+  // db/blocked-websites.js) BEFORE enrichment, or enrichVenue would scrape
+  // the spam page's description and logo, and runner.js writes those
+  // straight onto the venue.
+  for (const venue of venues) {
+    if (venue.website_url && await isBlockedWebsite(venue.website_url)) {
+      console.log(`[local-spots] ignoring blocked website ${venue.website_url} for "${venue.venue_name}"`);
+      venue.website_url = null;
+    }
+  }
   console.log(`[local-spots] ${venues.length} venues from OSM for ${marketSlug}; enriching those with websites…`);
 
   let enriched = 0;

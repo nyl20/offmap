@@ -11,6 +11,7 @@
     "purge-service-trades": "node pipelines/purge-service-trade-venues.js",
     "audit-venue-quality": "node pipelines/audit-venue-quality.js",
     "audit-venue-permanence": "node pipelines/audit-venue-permanence.js",
+    "audit-venue-closures": "node pipelines/audit-venue-closures.js",
     "clean-images": "node pipelines/clean-images.js",
     "enrich-venues": "node pipelines/enrich-venues.js",
     "serve": "node pipelines/serve.js",
@@ -30,7 +31,10 @@
     "reclassify-venues": "node pipelines/reclassify-venues.js",
     "set-venue-category": "node pipelines/set-venue-category.js",
     "set-venue-host-only": "node pipelines/set-venue-host-only.js",
+    "set-venue-closed": "node pipelines/set-venue-closed.js",
+    "classify-venue-poi-types": "node pipelines/classify-venue-poi-types.js",
     "repoint-nycparks-rooms": "node pipelines/repoint-nycparks-rooms.js",
+    "repoint-luma-venues": "node pipelines/repoint-luma-venues.js",
     "classify-uncategorized-events": "node pipelines/classify-uncategorized-events.js",
     "organizer-digest": "node pipelines/organizer-digest.js"
   },

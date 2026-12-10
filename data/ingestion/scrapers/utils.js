@@ -380,13 +380,58 @@ const IRRELEVANT_VENUE_NAME_PATTERNS = [
   // Holy Smokes BBQ), nor are hookah/cigar lounges (bars, not shops).
   /\bvap(e|es|or|ors|ing)\b|\be-?cig(arette)?s?\b|\btobacconists?\b|\bsmokeshops?\b/i,
   /\b(smoke|smokes|tobacco|cigars?|cigarettes?)\s+(shop|shoppe|store|mart|outlet|depot|emporium)s?\b/i,
+  // Religious places that are never a general-audience destination —
+  // excluded by product decision (2026-12-10). The line the user drew: a
+  // church/mosque/synagogue hosting an open community event is fine (those
+  // are NOT matched here, so the event still comes in and the venue goes
+  // through the normal host-only/series-evidence rule), and famous ones
+  // (Trinity Church, St. Patrick's) stay. What goes: Scientology-like orgs,
+  // Christian Science reading rooms, Chabad houses and JCCs, and religious
+  // book/goods shops (OSM tags these shop=books, so they arrive as
+  // "Shopping"). Matching drops the venue AND its events, so keep this to
+  // names that say outright what the place is.
+  /\bscientolog(y|ists?)\b|\bdianetics\b/i,
+  /\bchristian\s+science\b|\bchurch\s+of\s+christ,?\s+scientist\b/i,
+  /\bchabad\b|\bJCC\b|\bjewish\s+community\s+(center|centre|house)\b/i,
+  /\b(christian|catholic|bible|religious|islamic|orthodox)\s+(books?|book\s*stores?|bookshops?|supplies|articles|gifts?|goods)\b/i,
+  /\bjudaica\b|\bbibles?\b/i,
+  // Salvation Army worship halls ("Queens Temple Corps"), not its thrift
+  // stores ("Salvation Army Family Store"), which stay.
+  /\b(temple|citadel)\s+corps\b/i,
+  // Membership gyms/social-service Ys — excluded by product decision
+  // (2026-12-10). YMCA, YWCA, and the Jewish YM-YWHAs ("Shorefront YM-YWHA",
+  // "YM&YWHA of Washington Heights", "YM/WCA of Newark"), the same kind of
+  // place as the JCCs above. The 92nd Street Y (92NY) is a real cultural
+  // venue and is NOT matched — none of these patterns hit a bare "Y".
+  /\bY\.?\s?[MW]\.?\s?C\.?\s?A\b|\bYM\s*[-&/]?\s*YWHA\b|\bYM\s*\/\s*WCA\b/i,
+  // Senior centers (user decision 2026-12-10; they used to be host-only).
+  // Their programs are senior-only (chair yoga, "Golden Age" classes), the
+  // audience isExcludedAudience() already drops by event text.
+  /\bsenior\s+(citizens?'?s?\s+)?(recreation\s+|activity\s+|social\s+)?(cent(er|re)|club|building|home|residence)s?\b/i,
+  /\bolder\s+adults?\s+(cent(er|re)|club)\b|\bcent(er|re)\s+for\s+successful\s+aging\b|\badult\s+(day|activity)\s+cent(er|re)\b/i,
+  // Government offices: NYC community boards ("Manhattan Community Board 8",
+  // "Community Board Eleven of Manhattan", "CB1"), elected officials'
+  // district offices and police precincts. They hold public meetings, not
+  // events anyone would browse for. OSM tags most community boards
+  // amenity=community_centre or office=government.
+  /\bcommunity\s+(board|district)\b|^((manhattan|brooklyn|bronx|queens|staten\s+island)\s+)?CB\s*#?\s*\d+$/i,
+  /\b(district|constituent)\s+(service\s+)?office\b|\b(council\s*member|assembly\s*(member|woman|man)|state\s+senator|congress(wo)?man|congress\s*member)\b.*\boffice\b/i,
+  /\b\d+(st|nd|rd|th)\s+precinct\b/i,
+  // A bare building number standing in for a venue ("Building 8" — a
+  // Polo Grounds Towers block that OSM tagged amenity=community_centre).
+  // Whole-name only, so "Fort Totten Park-Building 422 - NE Queens
+  // Headquarters" and "Brooklyn Navy Yard BLDG 92" still pass.
+  /^(building|bldg)\.?\s*#?\s*\d+[a-z]?$/i,
 ];
 
 /**
  * True when a venue's name structurally indicates it isn't a real
  * destination — a street segment, parking lot, veterans post, playground,
- * or virtual placeholder — or is a vape/smoke shop, rather than an actual
- * place we list. Venues that match
+ * bare building number, or virtual placeholder — or is a vape/smoke shop,
+ * a religious-only place (Scientology, Christian Science reading room,
+ * Chabad/JCC, religious book/goods shop), a YMCA/YWCA/YM-YWHA, a senior
+ * center, or a government office (community board, district office,
+ * precinct), rather than an actual place we list. Venues that match
  * are dropped before insertion — see runner.js, csv-intake.js, server.js.
  */
 export function isIrrelevantVenueName(name) {
@@ -414,6 +459,35 @@ export function isGenericRoomName(name) {
   const text = String(name ?? '').trim();
   if (!text) return false;
   return GENERIC_ROOM_PATTERNS.some(pattern => pattern.test(text));
+}
+
+// A meeting point *within* a park rather than a place in its own right:
+// a race start/finish ("St. Mary's Annual 5K Start (in St. Mary's Park)"),
+// an entrance, a street corner, a bare street address, or an unnamed patch
+// of the park ("Pine Grove", "Lawn Near 79th Street Entrance"). Like
+// isGenericRoomName, only meaningful when the source also names the
+// containing park — nycparks.js swaps the parent in, so the event lands on
+// the park instead of creating a "St. Mary's Annual 5K Start" venue. Real
+// sub-places ("Arsenal", "Old Stone House", "Salt Marsh Nature Center",
+// "Icahn Stadium") match none of these.
+const STREET_WORD = '(street|st|avenue|ave|road|rd|boulevard|blvd|place|pl|lane|ln|drive|dr|parkway|pkwy|terrace|broadway|boardwalk|turnpike|tpke)';
+const PARK_MEETING_POINT_PATTERNS = [
+  /\b(start|finish)(ing)?(\s+(line|area|point))?\b|\bmeet(ing)?\s+(point|spot|place|location)\b/i,
+  /\bentrances?\b|\bnear\b/i,
+  // Street corner: a street word on either side of "and"/"&".
+  new RegExp(`\\b${STREET_WORD}\\b\\.?.*\\s(and|&)\\s|\\s(and|&)\\s.*\\b${STREET_WORD}\\b`, 'i'),
+  // Bare street address: "10 Central Road".
+  new RegExp(`^\\d+[a-z]?(-\\d+)?\\s+([\\w.']+\\s+){0,3}${STREET_WORD}\\.?$`, 'i'),
+  /\b(open area|picnic area|dog run|bocce courts?|parking lot)\b/i,
+  // A named patch of the park — whole name only, so "Brooklyn Public
+  // Library - Bay Ridge" and "Williamsbridge Oval Recreation Center" pass.
+  /^([\w'.-]+\s+){0,3}(lawn|meadow|grove|ridge|plaza|circle|oval|arch)$/i,
+];
+
+export function isParkMeetingPointName(name) {
+  const text = String(name ?? '').trim();
+  if (!text) return false;
+  return PARK_MEETING_POINT_PATTERNS.some(pattern => pattern.test(text));
 }
 
 // Several scrapers (nycparks.js, moma.js, timeout.js, bbg.js) extract an

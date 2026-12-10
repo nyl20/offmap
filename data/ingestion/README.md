@@ -54,6 +54,8 @@ The backend talks to Supabase over its HTTPS Data API (`@supabase/supabase-js`),
 | `npm run seed-bookstore-sources` | Same as `seed-art-sources`, for the curated bookstore events pages in `config/bookstore-sources.json` — see [Bookstores](#bookstores) |
 | `npm run discover-bookstore-sources` | Same as `discover-art-sources`, over bookstore venues (`sub_categories` contains `Books`) |
 | `npm run fix-venue-locations` | Dry-runs (or with `--commit --from-report=<report>`, applies) fixes for wrong pins and wrong/vague address text — rounded or shared pins, centroid pins found by name, missing street numbers, wrong city/ZIP/state. See [Venue locations](#venue-locations) |
+| `npm run audit-venue-closures` | Checks websites of displayed places with no live events (each every 90 days) for closing notices, dead or hijacked domains, and lists open closure flags (`-- --report` lists only). See [Closed venues](#closed-venues) |
+| `npm run set-venue-closed` | `-- --ids 1,2 --close --note "…"` hides venues as permanently closed; `--open` clears their flags; `--reopen` undoes a close |
 | `npm run onboard-source <url>` | Checks a brand-new candidate URL once and, if it clears the quality bar, saves it into `event_sources` as `candidate` for later review/promotion — see [Generic-URL event sources](#generic-url-event-sources) |
 | `npm run serve` | Starts the web server at `http://localhost:3000` |
 
@@ -61,7 +63,7 @@ Pass `--skip-geocode` to any scrape command to skip the Mapbox geocoding and rec
 
 ### Scheduled runs
 
-The `com.mapapp.scrape` LaunchAgent fires `scripts/run-daily-scrape.sh` at 4am every day, but not every scraper runs every day. The script picks tiers by date (tier lists and the data behind them are in the script's header):
+The `com.mapapp.scrape` LaunchAgent fires `scripts/run-daily-scrape.sh` at 4pm local time every day (or on the next wake, if the Mac is asleep then — `caffeinate -i` can't keep a lid-closed MacBook awake, which is why it no longer runs at 4am), but not every scraper runs every day. The script picks tiers by date (tier lists and the data behind them are in the script's header):
 
 | Tier | Scrapers | When |
 |---|---|---|
@@ -88,6 +90,8 @@ Each run is two `npm run scrape -- <names>` passes, the daily tier first, so fre
 | `APIFY_TOKEN` | No | Apify token (apify.com → Settings → Integrations) — runs the `apify/instagram-post-scraper` actor to fetch posts, enables `instagram.js` |
 | `GROQ_API_KEY` | No | Groq API key (free tier, no card required) — used by the Instagram scraper for event parsing from captions. Get one at console.groq.com → API Keys |
 | `GEMINI_API_KEY` | No | Google Gemini API key (free tier) — used by the generic-URL scraper's text extraction fallback tiers, and by the (paused) Instagram scraper's flyer OCR (`ocrFlyer.js`). Get one at aistudio.google.com |
+| `OVERPASS_URLS` | No | Comma-separated Overpass endpoints for `local-spots`/`osm_museums`, tried in order. Default: maps.mail.ru, overpass.osm.ch, then overpass-api.de (which banned this machine's IP in 2026-12) — see `scrapers/lib/overpass.js` |
+| `GOOGLE_PLACES_API_KEY` | No | Places API (New) key. Not set yet; enables `backfill-google-places-website.js` today and the closure/verification work planned in [`docs/google-places-plan.md`](../../docs/google-places-plan.md) |
 | `PORT` | No | Server port (default: `3000`) |
 
 **Mapbox free tier:** geocoding is billed per venue address, not per scrape run. Each address is geocoded once and stored permanently. The map itself counts one load per user session.
@@ -328,6 +332,21 @@ Independent bookstores' events pages (author talks, launches, readings, book clu
 `npm run fix-venue-locations` audits every displayable or live venue against Mapbox and writes a report to `logs/`; `-- --commit --from-report=<report>` applies exactly what was reviewed. It moves a pin only on evidence: rounded (~1 km) or shared pins are re-geocoded from the venue's own street address; pins Mapbox placed from vague text are matched by name through the Search Box API (name must match, place must be in the venue's own city/borough). Street numbers are added from the pin only for exact pins (OSM, Eventbrite, Luma, NYC Parks) and never for parks/open spaces, area pins or placeholders. A city/ZIP that contradicts a printed street address is only changed if that address doesn't land on the pin — otherwise it's reported as `address_pin_conflict` for a person. The printed `address` (half of `upsert_venue`'s match key) is rewritten only when it was wrong or a placeholder, and only for exact-pin sources or venues with no events in 60 days (`text_kept` otherwise).
 
 Related ingestion guards: `upsertVenue` ignores coordinates rounded to 2 decimals (Resident Advisor sends some) so geocoding uses the street address; `geocodeAddress` rejects a result whose state differs from the state named in the address; `runner.js` keeps a row's own valid `market` (genericurl rows carry their source's market) instead of overwriting it with the run's.
+
+### Closed venues
+
+A permanently closed venue gets `permanently_closed_at` set (migration `20261218000000_add_venue_closure.sql`); `venue_display_ok()` then hides it and its events. Close rather than delete: OSM and other sources keep listing closed shops for years, so a deleted row is recreated by the next scrape, whereas `upsert_venue` matches the closed row and never touches the closure columns.
+
+Detection (`db/venue-closure.js`) runs on displayed places with no live events — upcoming events are proof of life — and each runner pass checks up to 150 of them, rechecking each every 90 days. Every signal only queues a row in `venue_closure_flags` for a person:
+
+| Signal | Meaning | Reliability (2026-12-08 survey of 866 sites) |
+|---|---|---|
+| `closed_text` | Site says the place closed ("closed its doors", "thank you for 13 years"…; not "the exhibition has closed") | 5/5 real |
+| `domain_hijacked` / `domain_parked` | Domain lapsed; now casino/slot spam or for sale | 7 found. Link, domain logo and spam description are cleared automatically, and the domain is blocked from re-attaching (`db/blocked-websites.js`, used by the funnel and local-spots) |
+| `website_dead` | Domain doesn't resolve, or home page is 404/409/410 (HTTPS handshake failures retried over HTTP) | Noisy: renamed/moved places too (Grey Art Gallery) |
+| `website_mismatch` | Home page belongs to someone else now | Mostly wrong links on neighborhood pins rather than closures |
+
+Review with `npm run audit-venue-closures -- --report`, then `npm run set-venue-closed -- --ids … --close --note "…"` or `--open`. The planned strong, automatic signal is Google Places `businessStatus` — see [`docs/google-places-plan.md`](../../docs/google-places-plan.md).
 
 ### Adding a one-off source
 

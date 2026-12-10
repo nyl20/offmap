@@ -1,6 +1,7 @@
 import { normalizeText, buildSearchText, splitUSAddress, normalizeTags, normalizeEventTimes } from '../scrapers/utils.js';
 import { classify } from '../scrapers/classify.js';
 import { DEFAULT_MARKET_SLUG, getMarket, inBbox } from '../config/markets.js';
+import { isBlockedWebsite } from './blocked-websites.js';
 
 function parseBool(val) {
   return ['true', '1', 'yes', 'free'].includes(String(val ?? '').toLowerCase().trim());
@@ -35,7 +36,39 @@ export function classifyRow(row) {
 // enrichment (never overwrite an already-set value) in one round trip.
 const isRoundedToHundredths = x => Math.abs(x * 100 - Math.round(x * 100)) < 1e-6;
 
+// venue_aliases (20261219000000_add_venue_aliases.sql): a (name, address) a
+// source uses for a venue that was merged into another row. Without it the
+// next scrape recreates the merged-away row under its old name. Keys match
+// upsert_venue's ON CONFLICT normalization. Loaded once per process; a
+// missing table (migration not applied yet) just means no aliases.
+const aliasKey = (name, address) =>
+  `${String(name ?? '').trim().toLowerCase()}\u0000${String(address ?? '').trim().replace(/\s+/g, ' ').toLowerCase()}`;
+let venueAliasesPromise = null;
+
+async function loadVenueAliases(db) {
+  const byKey = new Map();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from('venue_aliases')
+      .select('name_key, address_key, venue:venue_id(name, address)')
+      .order('name_key').order('address_key').range(from, from + 999);
+    if (error) {
+      if (!/venue_aliases/.test(error.message)) throw new Error(`venue_aliases lookup failed: ${error.message}`);
+      console.warn('venue_aliases missing — apply 20261219000000_add_venue_aliases.sql');
+      return byKey;
+    }
+    for (const a of data) if (a.venue) byKey.set(`${a.name_key}\u0000${a.address_key}`, a.venue);
+    if (data.length < 1000) return byKey;
+  }
+}
+
+export async function resolveVenueAlias(db, name, address) {
+  venueAliasesPromise ??= loadVenueAliases(db);
+  return (await venueAliasesPromise).get(aliasKey(name, address)) ?? null;
+}
+
 export async function upsertVenue(db, row, classification) {
+  const alias = await resolveVenueAlias(db, row.venue_name, row.venue_address);
+  if (alias) row = { ...row, venue_name: alias.name, venue_address: alias.address, venue_address_line: null };
   const { venue_name: name, venue_address: address, venue_lat: lat, venue_lng: lng, source_name } = row;
 
   // Defaults to 'nyc' for every scraper that doesn't set row.market — i.e.
@@ -75,7 +108,7 @@ export async function upsertVenue(db, row, classification) {
   const hasCoords = lat != null && lng != null && inBbox(lat, lng, marketConfig.coreBbox)
     && !(isRoundedToHundredths(lat) && isRoundedToHundredths(lng));
 
-  const { data, error } = await db.rpc('upsert_venue', {
+  const params = {
     p_name: name,
     p_address: address,
     p_address_line: addressLine,
@@ -92,15 +125,35 @@ export async function upsertVenue(db, row, classification) {
     p_geocode_provider: hasCoords ? source_name : null,
     p_geocode_confidence: hasCoords ? 1.0 : null,
     p_submitted_by_user_id: row.submitted_by_user_id ?? null,
-    p_website_url: row.venue_website_url ?? null,
+    // Lapsed domains now serving spam are never re-attached (db/blocked-websites.js).
+    p_website_url: row.venue_website_url && !(await isBlockedWebsite(row.venue_website_url, db)) ? row.venue_website_url : null,
     p_image_url: row.venue_image_url ?? null,
     p_description: row.venue_description ?? null,
     p_market: market,
-  });
+  };
+
+  // Event rows (anything with a title — venue-only scrapers, seed-sources
+  // and the SQLite migration never set one) classify from the EVENT's text
+  // and source labels. upsert_venue won't union those into a venue a
+  // venue-level source already categorized (curated / venue_scraper): a
+  // NYC Parks "Nature" program inside the Queens Museum made the museum
+  // Outdoors & Nature. See 20261217000000_venue_categories_not_from_events.sql.
+  const fromEvent = row.title != null && String(row.title).trim() !== '';
+  let { data, error } = upsertVenueAcceptsFromEvent
+    ? await db.rpc('upsert_venue', { ...params, p_categories_from_event: fromEvent })
+    : await db.rpc('upsert_venue', params);
+  // PGRST202 = no function with these named args: the migration hasn't
+  // been applied yet. Fall back to the old signature for the rest of the run.
+  if (error?.code === 'PGRST202' && upsertVenueAcceptsFromEvent) {
+    upsertVenueAcceptsFromEvent = false;
+    console.warn('upsert_venue has no p_categories_from_event yet — apply 20261217000000_venue_categories_not_from_events.sql');
+    ({ data, error } = await db.rpc('upsert_venue', params));
+  }
 
   if (error) throw new Error(`upsert_venue failed: ${error.message}`);
   return data;
 }
+let upsertVenueAcceptsFromEvent = true;
 
 // Inserts an event via the `insert_event` RPC, which does the INSERT ...
 // ON CONFLICT (source_url) DO NOTHING and the last_verified_at refresh in one

@@ -3,8 +3,9 @@ import fetch from 'node-fetch';
 import { load } from 'cheerio';
 import { getDb } from '../db/supabase.js';
 import { upsertVenue, recomputeVenueHostOnly, recomputeVenueCanDisplay, recomputeCanDisplay } from '../db/funnel.js';
-import { isGenericRoomName } from '../scrapers/utils.js';
-import { HEADERS, buildVenueAddress } from '../scrapers/nycparks.js';
+import { isGenericRoomName, isParkMeetingPointName } from '../scrapers/utils.js';
+import { HEADERS, buildVenueAddress, parentlessMeetingPointPark } from '../scrapers/nycparks.js';
+import { venueEngagement } from '../db/venue-engagement.js';
 
 // One-time cleanup for NYC Parks events that were filed under a generic room
 // name ("Dance Room", "Multi-Use Room B", "Gymnasium") instead of the facility
@@ -12,7 +13,11 @@ import { HEADERS, buildVenueAddress } from '../scrapers/nycparks.js';
 // facility, every room became its own venue, and same-named rooms at
 // different rec centers ended up merged into one row — so e.g. a St. John's
 // Recreation Center (Brooklyn) class could be pinned at a Lower East Side
-// "Dance Room". Events can't be fixed by re-scraping (insert_event is
+// "Dance Room". The same applies to meeting points inside a park (2026-12-10):
+// "St. Mary's Annual 5K Start (in St. Mary's Park)", "United Nations Ave South
+// Entrance", "Pine Grove" — those move to the park itself, keyed
+// "<Park>, <Borough>, NY" like every other park row.
+// Events can't be fixed by re-scraping (insert_event is
 // ON CONFLICT (source_url) DO NOTHING), so this works per event:
 //
 //   1. for every event at a room-named venue, fetch its nycgovparks.org page
@@ -65,28 +70,32 @@ async function readEventLocation(url) {
   const $name = $loc.find('[itemprop="name"]').first();
   const room = $name.text().trim();
   const parent = $name.parent().find('a').first().text().replace(/\s+/g, ' ').trim()
-    || $loc.text().match(/\(in\s+([^)]+)\)/)?.[1]?.trim();
+    || $loc.text().match(/\(in\s+([^)]+)\)/)?.[1]?.trim()
+    || parentlessMeetingPointPark(room);
   const street = $loc.find('[itemprop="streetAddress"]').first().text().trim()
     || $loc.find('meta[itemprop="streetAddress"]').attr('content') || null;
   const borough = $loc.find('[itemprop="addressLocality"]').first().text().trim() || null;
   const coords = ($loc.find('a[href*="loc:"]').attr('href') ?? '').match(/loc:(-?[\d.]+),(-?[\d.]+)/);
   if (!parent) return { error: `no parent facility on page (room "${room}")` };
+  // Same rule as nycparks.js parseEvent: a meeting point's street address is
+  // the corner/entrance, so the park is keyed without one.
+  const meetingPoint = !isGenericRoomName(room) && isParkMeetingPointName(room);
   return {
     room, parent, borough,
-    address: buildVenueAddress(street, parent, borough),
+    address: buildVenueAddress(meetingPoint ? null : street, parent, borough),
     lat: coords ? Number(coords[1]) : null,
     lng: coords ? Number(coords[2]) : null,
   };
 }
 
 const venues = await fetchAll('venues', 'id, name, address');
-const rooms = venues.filter(v => isGenericRoomName(v.name));
+const rooms = venues.filter(v => isGenericRoomName(v.name) || isParkMeetingPointName(v.name));
 const roomIds = rooms.map(v => v.id);
 const roomById = new Map(rooms.map(v => [v.id, v]));
 const events = roomIds.length
   ? await fetchAll('events', 'id, venue_id, title, description, tags, category, source_url, source_name', q => q.in('venue_id', roomIds))
   : [];
-console.log(`${rooms.length} room-named venues, ${events.length} events on them.\n`);
+console.log(`${rooms.length} room/meeting-point-named venues, ${events.length} events on them.\n`);
 
 const moves = [];    // { event, loc }
 const skipped = [];  // { event, reason }
@@ -119,7 +128,12 @@ if (skipped.length) {
 }
 const movedPerRoom = new Map();
 for (const { event } of moves) movedPerRoom.set(event.venue_id, (movedPerRoom.get(event.venue_id) ?? 0) + 1);
-const emptied = rooms.filter(v => events.filter(e => e.venue_id === v.id).length === (movedPerRoom.get(v.id) ?? 0));
+// Only venues this run actually moved events off. A matching name with no
+// events at all is not evidence of anything — the meeting-point patterns
+// also match real places from other sources (a bookstore on a "Boulevard",
+// "Silver Circle"), which must never be deleted from here.
+const emptied = rooms.filter(v => (movedPerRoom.get(v.id) ?? 0) > 0
+  && events.filter(e => e.venue_id === v.id).length === movedPerRoom.get(v.id));
 console.log(`\n${emptied.length} room venue(s) will have no events left and will be deleted: ${emptied.map(v => `#${v.id} ${v.name}`).join(', ')}`);
 
 if (!COMMIT) {
@@ -153,7 +167,9 @@ if (parentIds.size) {
 }
 
 let deleted = 0;
+const engaged = await venueEngagement(db, emptied.map(v => v.id));
 for (const v of emptied) {
+  if (engaged.has(v.id)) { console.warn(`  kept #${v.id} ${v.name}: ${engaged.get(v.id).join(', ')}`); continue; }
   const { count } = await db.from('events').select('id', { count: 'exact', head: true }).eq('venue_id', v.id);
   if (count) continue;
   const { error } = await db.from('venues').delete().eq('id', v.id);

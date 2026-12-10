@@ -1,4 +1,4 @@
-import { isIrrelevantVenueName } from '../scrapers/utils.js';
+import { isIrrelevantVenueName, isParkMeetingPointName, isGenericRoomName } from '../scrapers/utils.js';
 
 const PAGE_SIZE = 1000;
 
@@ -101,6 +101,71 @@ export async function findGenericSingleCategoryShopVenues(db) {
     v.geocode_provider === 'OpenStreetMap'
     && Array.isArray(v.categories) && v.categories.length === 1
     && (v.categories[0] === 'Arts & Crafts' || v.categories[0] === 'Shopping'));
+}
+
+/**
+ * Report-only. Venues named like a meeting point inside a park ("St. Mary's
+ * Annual 5K Start", "Pine Grove", an entrance or street corner) that hold
+ * NYC Parks events — what nycparks.js now swaps for the parent park. A row
+ * here is either old (fix with `npm run repoint-nycparks-rooms`) or a Parks
+ * location with no "(in …)" parent on its page: add it to
+ * PARENTLESS_MEETING_POINT_PARKS in scrapers/nycparks.js.
+ */
+export async function findParkMeetingPointVenues(db) {
+  const rows = (await fetchAllVenues(db, BASE_COLUMNS))
+    .filter(v => isParkMeetingPointName(v.name) && !isGenericRoomName(v.name));
+  const withParks = new Set();
+  for (let i = 0; i < rows.length; i += 200) {
+    const { data, error } = await db.from('events').select('venue_id')
+      .eq('source_name', 'NYC Parks').in('venue_id', rows.slice(i, i + 200).map(v => v.id));
+    if (error) throw new Error(`events lookup failed: ${error.message}`);
+    for (const e of data) withParks.add(e.venue_id);
+  }
+  return rows.filter(v => withParks.has(v.id));
+}
+
+/**
+ * Report-only. Leftovers of OSM amenity=community_centre, which
+ * local-spots.js stopped querying in 2026-10 (community boards, "Building 8",
+ * senior centers and YM-YWHAs all came from it): OSM rows whose only
+ * category is the generic 'Community & Culture' and that have never had an
+ * event. Mixes real places (Scandinavia House, National Arts Club) with
+ * offices and social-service orgs — review by name.
+ */
+export async function findOsmCommunityCentreLeftovers(db) {
+  const rows = await fetchAllVenues(db, BASE_COLUMNS + ', lifetime_event_count, live_event_count');
+  return rows.filter(v => v.geocode_provider === 'OpenStreetMap'
+    && Array.isArray(v.categories) && v.categories.length === 1 && v.categories[0] === 'Community & Culture'
+    && !v.lifetime_event_count && !v.live_event_count
+    && !isIrrelevantVenueName(v.name));
+}
+
+/**
+ * Report-only. Active generic-URL event sources with no pinned venue
+ * (event_sources.venue_id). A single-venue site left unpinned makes its own
+ * venue row from whatever name the page uses — that is how "Bibliotheque"
+ * (no website) ended up beside the OSM "Bibliotheque Cafe & Winebar". Pin
+ * single-venue sources; multi-venue calendars are fine unpinned.
+ */
+export async function findUnpinnedEventSources(db) {
+  const { data, error } = await db.from('event_sources')
+    .select('id, url, platform, content_kind, last_event_seen_at')
+    .eq('status', 'active').is('venue_id', null).order('id');
+  if (error) throw new Error(`event_sources lookup failed: ${error.message}`);
+  return data;
+}
+
+/**
+ * Report-only. Near-duplicate venue pairs queue_low_confidence_venue_duplicates
+ * flagged for a person (trigram name similarity 0.5–0.85, same place) that
+ * nobody has reviewed. The Bibliotheque pair sat here from 2026-10-16.
+ */
+export async function findPendingDuplicateCandidates(db) {
+  const { data, error } = await db.from('venue_duplicate_candidates')
+    .select('id, similarity, created_at, a:venue_id_a(id, name, address), b:venue_id_b(id, name, address)')
+    .eq('status', 'pending').order('similarity', { ascending: false });
+  if (error) throw new Error(`venue_duplicate_candidates lookup failed: ${error.message}`);
+  return data;
 }
 
 export { deleteVenues } from './purge-service-trade-venues.js';

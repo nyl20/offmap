@@ -1,4 +1,5 @@
 import { getDb } from './supabase.js';
+import { venueEngagement } from './venue-engagement.js';
 
 // One-time cleanup for venues pulled in by local-spots.js before it switched
 // from a bare `craft=*` Overpass filter to an explicit art/craft-studio
@@ -142,10 +143,18 @@ export async function findSuspectCraftShopVenues(db) {
  * Deletes the given venue ids. Any venue an event still references will fail
  * the FK constraint rather than being silently removed — surfaced as an
  * error per-row so the caller can see which ones need manual attention.
+ * Venues users have saved/reviewed/photographed (or that pin an event
+ * source/organizer) are skipped the same way: deleting would cascade that
+ * away (db/venue-engagement.js).
  */
 export async function deleteVenues(db, ids) {
   const results = { deleted: 0, failed: [] };
+  const engaged = await venueEngagement(db, ids);
   for (const id of ids) {
+    if (engaged.has(id)) {
+      results.failed.push({ id, message: `has user/source references: ${engaged.get(id).join(', ')}` });
+      continue;
+    }
     const { error } = await db.from('venues').delete().eq('id', id);
     if (error) results.failed.push({ id, message: error.message });
     else results.deleted++;

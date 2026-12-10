@@ -1,5 +1,6 @@
 import { splitUSAddress, validateImageUrl } from './utils.js';
 import { getMarket, inBbox } from '../config/markets.js';
+import { queryOverpass } from './lib/overpass.js';
 
 const WIKIDATA_ENTITY_URL = 'https://www.wikidata.org/w/api.php';
 const WIKIDATA_USER_AGENT = 'offmap-bot/1.0 (NYC events discovery app; venue image backfill)';
@@ -46,7 +47,6 @@ export const envKey     = null;
 export const venueOnly  = true;
 export const markets    = ['nyc', 'metro-detroit']; // OSM/Overpass is a global dataset, not city-scoped
 
-const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 
 function buildQuery(bboxConfig) {
   const bbox = `${bboxConfig.minLat},${bboxConfig.minLng},${bboxConfig.maxLat},${bboxConfig.maxLng}`;
@@ -149,23 +149,9 @@ function normalizeVenue(el, marketSlug, bboxConfig) {
 
 export async function fetchVenues(marketSlug = 'nyc') {
   const bboxConfig = getMarket(marketSlug).coreBbox;
-  const res = await fetch(OVERPASS_URL, {
-    method: 'POST',
-    // Overpass now 406s a request with no Accept header at all (confirmed
-    // live — this scraper was silently failing on every run before this
-    // fix, unrelated to the image/website extraction added alongside it).
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Accept': 'application/json',
-      'User-Agent': 'offmap-bot/1.0 (NYC events discovery app)',
-    },
-    body: `data=${encodeURIComponent(buildQuery(bboxConfig))}`,
-  });
-
-  if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-
-  const data = await res.json();
-  const elements = data.elements ?? [];
+  // Mirror fallback + ban/error-body detection live in lib/overpass.js
+  // (which also sends the Accept header Overpass now requires).
+  const { elements } = await queryOverpass(buildQuery(bboxConfig), { label: 'osm_museums' });
   if (!elements.length) {
     console.warn(`[osm_museums] 0 elements returned for ${marketSlug} — Overpass query may be rate-limited or have changed`);
   }

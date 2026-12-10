@@ -67,10 +67,12 @@ fi
 mkdir -p logs
 echo "===== $(date -u +%Y-%m-%dT%H:%M:%SZ) starting daily scrape (tiers: $TIERS) =====" >> logs/scrape.log
 
-# The 4am run fires while the Mac is waking from sleep: the network comes up
-# late and drops in and out, and if the machine dozes off again mid-run a
-# scraper "takes" hours (nycparks 505 min, partiful 778 min in Nov 2026
-# scrape_runs). Wait up to 5 min for connectivity before starting…
+# The LaunchAgent fires at 4pm local (moved from 4am on 2026-12-08): at 4am
+# the MacBook sat lid-closed on battery, so the job ran only during macOS's
+# few-second maintenance wakes and scrapers hit their 30-min fetch timeouts
+# (Eventbrite NYC failed 5 of 5 days, Dec 3-7). If the Mac is asleep at
+# 4pm, launchd runs the job on next wake — when the network may still be
+# coming up. Wait up to 5 min for connectivity before starting…
 SUPABASE_HOST=$(grep -E '^SUPABASE_URL=' .env | cut -d= -f2- | tr -d '"' | sed -E 's#^https?://##; s#/.*$##')
 for _ in $(seq 1 30); do
   if curl -s -o /dev/null --max-time 5 "https://${SUPABASE_HOST}"; then break; fi

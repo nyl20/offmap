@@ -1,6 +1,6 @@
 import fetch from 'node-fetch';
 import { load } from 'cheerio';
-import { isGenericRoomName } from './utils.js';
+import { isGenericRoomName, isParkMeetingPointName } from './utils.js';
 
 export const name   = 'nycparks';
 export const envKey = null;
@@ -58,12 +58,56 @@ export function buildVenueAddress(streetAddress, venueName, borough) {
 // "Multi-Use Room B"…), so for those use the parent facility instead. Real
 // sub-places keep their own name: "Arsenal (in Central Park)", "Conference
 // House Museum (in Conference House Park)".
+// The same goes for a meeting point inside a park — a race start ("St.
+// Mary's Annual 5K Start (in St. Mary's Park)"), an entrance, a street
+// corner ("135th Street and St. Nicholas Avenue (in St. Nicholas Park)"),
+// "Pine Grove (in Forest Park)". Those became venues of their own, and a
+// street-corner name was then dropped (event and all) by the street-segment
+// rule in isIrrelevantVenueName.
 export function resolveVenueName($loc) {
   const name = $loc.find('[itemprop="name"]').first().text().trim();
   if (!name) return 'NYC Park';
-  if (!isGenericRoomName(name)) return name;
+  if (!isGenericRoomName(name) && !isParkMeetingPointName(name)) return name;
   const parent = $loc.text().match(/\(in\s+([^)]+)\)/)?.[1]?.replace(/\s+/g, ' ').trim();
-  return parent || name;
+  return parent || parentlessMeetingPointPark(name) || name;
+}
+
+// A few Parks locations are a meeting point with NO "(in …)" parent on the
+// page — the weekly NYRR Open Run in St. Mary's Park is listed only as
+// "St. Mary's Annual 5K Start" (East 149th and Eagle Ave). Name the park
+// here; the value must match the existing park row's name so the
+// "<Park>, <Borough>, NY" key lands on it. New ones surface in
+// `npm run audit-venue-quality` (park meeting points bucket).
+const PARENTLESS_MEETING_POINT_PARKS = new Map([
+  ["st. mary's annual 5k start", "St. Mary's Park"],
+]);
+
+export function parentlessMeetingPointPark(name) {
+  return PARENTLESS_MEETING_POINT_PARKS.get(String(name ?? '').trim().toLowerCase().replace(/[‘’]/g, "'")) ?? null;
+}
+
+// Shape Up NYC and similar Parks classes are often held in public-school
+// gyms ("George Washington Carver High School for the Sciences", "P.S./I.S.
+// 109", "Queens Community House Beacon @ PS 149"). A school isn't somewhere
+// people can just go, so those events are skipped (user decision 2026-12-08).
+// Checks the listed name and the "(in …)" parent, since a room like
+// "Gymnasium (in P.S. 12)" resolves to its parent. Mirrors the school clauses
+// of venue_host_only_name_match(), but a P.S./I.S./J.H.S./M.S. number can
+// appear anywhere in the name, not only at the start.
+const SCHOOL_PATTERNS = [
+  /(^|[\s@(\/-])(P\.?\s?S\.?|I\.?\s?S\.?|M\.?\s?S\.?|J\.?\s?H\.?\s?S\.?)(\s?\/\s?(I\.?\s?S\.?|M\.?\s?S\.?))?(?:(?<=\.)\s*|\s+)\d/i, // not "MoMA PS1"
+  /\b(high|middle|elementary|intermediate|junior high) school\b/i,
+];
+
+export function isSchoolName(name) {
+  const text = String(name ?? '').trim();
+  return !!text && SCHOOL_PATTERNS.some(p => p.test(text));
+}
+
+export function isSchoolLocation($loc) {
+  const name   = $loc.find('[itemprop="name"]').first().text().trim();
+  const parent = $loc.text().match(/\(in\s+([^)]+)\)/)?.[1];
+  return isSchoolName(name) || isSchoolName(parent);
 }
 
 function parseEvent($, el) {
@@ -82,8 +126,15 @@ function parseEvent($, el) {
   const end    = endRaw ? new Date(endRaw) : null;
 
   const $loc          = $el.find('[itemprop="location"]').first();
+  if (isSchoolLocation($loc)) return null;
   const venueName      = resolveVenueName($loc);
-  const streetAddress  = $loc.find('meta[itemprop="streetAddress"]').attr('content') || null;
+  // A meeting point's streetAddress is the corner/entrance, not the park's.
+  // Parks are keyed "<Park>, <Borough>, NY" (no street) — dropping it here
+  // lands the event on that existing park row instead of a second copy of
+  // the park at every entrance. Rooms keep theirs: it's the facility's.
+  const listedName     = $loc.find('[itemprop="name"]').first().text().trim();
+  const atMeetingPoint = venueName !== listedName && !isGenericRoomName(listedName);
+  const streetAddress  = atMeetingPoint ? null : ($loc.find('meta[itemprop="streetAddress"]').attr('content') || null);
   const borough        = $loc.find('[itemprop="addressLocality"]').first().text().trim() || null;
 
   const description = $el.find('[itemprop="description"]').first().text().trim() || null;

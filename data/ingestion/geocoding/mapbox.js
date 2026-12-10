@@ -458,6 +458,10 @@ export async function searchPoiByName(name, marketSlug, token) {
         neighborhood: c.neighborhood?.name ?? null,
         regionCode: c.region?.region_code ?? null,
         postcode: c.postcode?.name ?? null,
+        // Business type ids, e.g. ["food","food_and_drink","restaurant"],
+        // ["bar","nightlife"], ["event_space","services"]. Read by
+        // db/venue-poi-type.js.
+        poiCategoryIds: p.poi_category_ids ?? [],
       };
     });
 }
