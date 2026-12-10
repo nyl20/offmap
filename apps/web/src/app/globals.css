@@ -194,6 +194,19 @@ button {
   font-family: inherit;
 }
 
+/* iOS Safari zooms the whole page in when you focus a text field whose font
+   is under 16px, and doesn't zoom back out afterwards — the page is left
+   looking cut off and pans sideways. Most of the site's inputs are
+   13–15px, so touch devices get 16px. !important because component modules
+   set font-size with class selectors, which outrank these element ones. */
+@media (hover: none) and (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 img {
   max-width: 100%;
   display: block;

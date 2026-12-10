@@ -78,9 +78,49 @@
   color: var(--color-on-fill, #fffdf6);
 }
 
+/* Phones: everything in the header is flex: none at desktop sizes, which
+   added up to ~465px — on a 375px screen that pushed the bell and profile
+   icons off-screen and made the whole page wider than the viewport (a
+   blank strip down the right, and the page looking cut off/zoomed out).
+   Tighter sizing fits it on common phones (≥360px); on anything narrower
+   the nav tabs scroll sideways instead of widening the page. */
 @media (max-width: 640px) {
   .marketWrap {
     display: none;
+  }
+
+  .header .inner {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .brand {
+    font-size: 18px;
+  }
+
+  .nav {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Beats segmented-toggle's .item.itemIcon padding (0,2,0). */
+  .inner .nav a {
+    padding: 8px 10px;
+  }
+
+  .actions {
+    gap: 6px;
+  }
+
+  .iconBtn {
+    width: 36px;
+    height: 36px;
   }
 }
 

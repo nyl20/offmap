@@ -41,11 +41,21 @@ export function SegmentedToggle({ items, activeKey, onChange, size = 'md', class
         setIndicator(null);
         return;
       }
+      // A track can be made horizontally scrollable from outside (the site
+      // header does on narrow phones) — keep the active item in view.
+      if (track.scrollWidth > track.clientWidth) {
+        const start = el.offsetLeft;
+        const end = start + el.offsetWidth;
+        if (start < track.scrollLeft) track.scrollLeft = start - 4;
+        else if (end > track.scrollLeft + track.clientWidth) track.scrollLeft = end - track.clientWidth + 4;
+      }
       const trackRect = track.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
-      // Rects are on-screen px; the indicator's style is in CSS px.
+      // Rects are on-screen px; the indicator's style is in CSS px. The
+      // indicator lives inside the (possibly scrolled) track, so add the
+      // track's scroll offset back.
       const zoom = getPageZoom();
-      setIndicator({ left: (elRect.left - trackRect.left) / zoom, width: elRect.width / zoom });
+      setIndicator({ left: (elRect.left - trackRect.left) / zoom + track.scrollLeft, width: elRect.width / zoom });
     }
     measure();
     window.addEventListener('resize', measure);

@@ -65,7 +65,12 @@ export function SiteHeader() {
           </span>
         </div>
 
-        <SegmentedToggle items={isOrganizer ? ORGANIZER_NAV_ITEMS : NAV_ITEMS} activeKey={activeKey} aria-label="Primary" />
+        <SegmentedToggle
+          items={isOrganizer ? ORGANIZER_NAV_ITEMS : NAV_ITEMS}
+          activeKey={activeKey}
+          className={styles.nav}
+          aria-label="Primary"
+        />
 
         <div className={styles.actions}>
           <Link

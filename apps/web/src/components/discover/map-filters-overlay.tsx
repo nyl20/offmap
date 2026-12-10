@@ -7,6 +7,7 @@ import { CATEGORIES, type CategoryMeta, type OffmapCategory } from '@offmap/shar
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { CategoryIcon } from '@/lib/icons';
+import { useMediaQuery } from '@/lib/use-media-query';
 import styles from './map-filters-overlay.module.css';
 
 const getCategoryId = (cat: CategoryMeta) => cat.id;
@@ -44,6 +45,9 @@ export function MapFiltersOverlay({
 }: MapFiltersOverlayProps) {
   const activeCategoryMeta = CATEGORIES.find((c) => c.id === activeCategory);
   const orderedCategories = useSortedByCategoryOrder(CATEGORIES, getCategoryId);
+  // On phones the search field shares its row with the kind toggle and is
+  // only ~150px wide — the full hint ran off the end of the field there.
+  const isPhone = useMediaQuery('(max-width: 640px)');
 
   return (
     <div className={styles.overlay} data-tour="map-filters" data-map-obstruction>
@@ -53,7 +57,7 @@ export function MapFiltersOverlay({
           <input
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search events, venues, neighborhoods"
+            placeholder={isPhone ? 'Search the map' : 'Search events, venues, neighborhoods'}
             aria-label="Filter map"
           />
           {searchTerm ? (
@@ -72,6 +76,7 @@ export function MapFiltersOverlay({
           activeKey={kindFilter}
           onChange={(key) => onKindChange(key as DiscoverKindFilter)}
           size="sm"
+          className={styles.kindToggle}
           aria-label="Filter by kind"
         />
       </div>

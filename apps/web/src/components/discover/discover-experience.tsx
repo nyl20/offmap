@@ -170,6 +170,9 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   // Cluster-click / zoomed-in-viewport panel state — see map-view.tsx's
   // onClusterClick/onViewportVenuesChange for how these get populated.
   const [panelMode, setPanelMode] = useState<PanelMode>('nearby');
+  // Bumped on a cluster tap so a hidden mobile Nearby sheet pops back open
+  // to show that cluster's list (see NearbyPanel's revealSignal).
+  const [panelRevealSignal, setPanelRevealSignal] = useState(0);
   const [focusVenueIds, setFocusVenueIds] = useState<number[] | null>(null);
   const [focusEvents, setFocusEvents] = useState<EventWithVenueRow[]>([]);
   const [loadingFocusEvents, setLoadingFocusEvents] = useState(false);
@@ -371,6 +374,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
 
   function handleClusterClick(ids: number[]) {
     setPanelMode('cluster');
+    setPanelRevealSignal((n) => n + 1);
     setFocusVenueIds(ids);
     if (viewportDebounceRef.current) clearTimeout(viewportDebounceRef.current);
     fetchFocusEvents(ids);
@@ -598,6 +602,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         emptyTitle={kindFilter === 'places' ? 'No places match here' : kindFilter === 'events' ? 'No upcoming events here' : 'Nothing matches here'}
         emptySubtitle={kindFilter === 'places' ? 'Try a different filter or search.' : 'Pan or zoom the map to look somewhere else.'}
         onClear={panelMode !== 'nearby' ? handleClearFocus : undefined}
+        revealSignal={panelRevealSignal}
       />
     </div>
   );

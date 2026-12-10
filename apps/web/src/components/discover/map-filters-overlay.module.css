@@ -61,6 +61,26 @@
   color: var(--color-text-tertiary);
 }
 
+/* Anything that still doesn't fit (a long typed query on a narrow field)
+   ends in "…" rather than being cut off mid-letter at the edge. */
+.search input:not(:focus) {
+  text-overflow: ellipsis;
+}
+
+/* Phones: slimmer field padding and a compact kind toggle leave the search
+   field room for its text (it was ~80px wide at 375px). */
+@media (max-width: 640px) {
+  .search {
+    padding: 10px 12px;
+    gap: 7px;
+  }
+
+  /* Beats segmented-toggle's .sm .item (0,2,0). */
+  .topRow .kindToggle button {
+    padding: 7px 9px;
+  }
+}
+
 .clear {
   flex: none;
   background: none;
