@@ -9,10 +9,14 @@ import { MoonStarsIcon, SunIcon } from '@phosphor-icons/react/ssr';
 
 import { CATEGORY_IDS, MARKET_SLUGS, MARKETS, type MarketSlug, type OffmapCategory } from '@offmap/shared';
 
+import { useTour } from '@/components/tour/tour-provider';
+import { TOURS, type TourId } from '@/components/tour/tours';
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
+import { useAuth } from '@/lib/auth-context';
 import { useCategoryOrder } from '@/lib/category-order';
 import { useMarket } from '@/lib/market-context';
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import { useIsApprovedOrganizer } from '@/lib/use-is-approved-organizer';
 import { setTheme, useTheme, type Theme } from '@/lib/theme';
 import styles from './account-experience.module.css';
 import { CategoryRanker } from './category-ranker';
@@ -149,6 +153,8 @@ export function AccountExperience({ email, phone, variant = 'page' }: AccountExp
           </ul>
         )}
       </section>
+
+      <TourReplaySection />
 
       <section className={styles.section}>
         <h2 className={styles.sectionTitle}>Post your own events</h2>
@@ -289,6 +295,29 @@ function CategoryOrderSection() {
         ) : null}
       </div>
       {status ? <p className={status.kind === 'error' ? styles.error : styles.hint}>{status.message}</p> : null}
+    </section>
+  );
+}
+
+// Replays the guided tours. Starting one closes this drawer (it listens for
+// TOUR_START_EVENT) and navigates to the tour's page if needed.
+function TourReplaySection() {
+  const { start } = useTour();
+  const { user } = useAuth();
+  const isOrganizer = useIsApprovedOrganizer(user?.id ?? null);
+  const tours: TourId[] = ['welcome', 'discover', isOrganizer ? 'organizer' : 'member'];
+
+  return (
+    <section className={styles.section}>
+      <h2 className={styles.sectionTitle}>Tours</h2>
+      <p className={styles.hint}>Take a quick look around again.</p>
+      <div className={styles.tourButtons}>
+        {tours.map((id) => (
+          <button key={id} type="button" className={styles.tourButton} onClick={() => start(id)}>
+            {TOURS[id].label}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

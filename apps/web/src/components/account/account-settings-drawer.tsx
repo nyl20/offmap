@@ -4,6 +4,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { XIcon } from '@phosphor-icons/react/ssr';
 
+import { TOUR_START_EVENT } from '@/components/tour/tour-provider';
 import { AccountExperience } from './account-experience';
 import styles from './account-settings-drawer.module.css';
 
@@ -47,6 +48,13 @@ export function AccountSettingsDrawer({ open, onClose, email, phone }: AccountSe
       window.removeEventListener('keydown', handleKeyDown);
       previouslyFocused?.focus?.();
     };
+  }, [open, onClose]);
+
+  // Replaying a tour from Settings: get out of the way of the spotlight.
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener(TOUR_START_EVENT, onClose);
+    return () => window.removeEventListener(TOUR_START_EVENT, onClose);
   }, [open, onClose]);
 
   if (!mounted) return null;

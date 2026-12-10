@@ -3,6 +3,7 @@ import { DEFAULT_MARKET_SLUG } from '@offmap/shared';
 import { fetchSections } from '@/components/home/fetch-sections';
 import { HomeExperience } from '@/components/home/home-experience';
 import { PullChain } from '@/components/home/pull-chain';
+import { TakeTourLink } from '@/components/tour/tour-replay';
 import { getServerSupabase } from '@/lib/supabase/server';
 
 import styles from './page.module.css';
@@ -25,6 +26,9 @@ export default async function HomePage() {
         <p className={styles.heroSubtitle}>
           Niche exhibits and places around you — new art shows, unique museum exhibits, indie bookstores, artist debuts and more.
         </p>
+        <div className={styles.heroTour}>
+          <TakeTourLink />
+        </div>
       </div>
       <HomeExperience sections={sections} />
     </main>

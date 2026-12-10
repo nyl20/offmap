@@ -220,16 +220,16 @@ export function OrganizerDashboard({ organizer }: OrganizerDashboardProps) {
           <h2 className={styles.title} id="organizer-dashboard-title">
             How your events are doing
           </h2>
-          <p className={styles.followers}>
+          <p className={styles.followers} data-tour="org-followers">
             {organizer.follower_count.toLocaleString()} {organizer.follower_count === 1 ? 'follower' : 'followers'} get notified
             when you post
           </p>
         </div>
         <div className={styles.headActions}>
-          <Link href="/organizer/profile" className={styles.secondaryButton}>
+          <Link href="/organizer/profile" className={styles.secondaryButton} data-tour="org-edit-profile">
             Edit profile
           </Link>
-          <Link href="/organizer/events/new" className={styles.primaryButton}>
+          <Link href="/organizer/events/new" className={styles.primaryButton} data-tour="org-new-event">
             <PlusIcon weight="bold" size={14} />
             Post an event
           </Link>
@@ -295,7 +295,7 @@ export function OrganizerDashboard({ organizer }: OrganizerDashboardProps) {
         <StatTile label="Saves" value={totals?.saves} prev={prevTotals?.saves} range={range} />
       </div>
 
-      <div className={styles.panel}>
+      <div className={styles.panel} data-tour="org-stats">
         <div className={styles.panelHead}>
           <h3 className={styles.panelTitle}>
             Daily {METRIC_ITEMS.find((m) => m.key === metric)?.label.toLowerCase()}
@@ -312,7 +312,7 @@ export function OrganizerDashboard({ organizer }: OrganizerDashboardProps) {
 
       <TrafficSources refs={refs} stale={loading} />
 
-      <div className={styles.panel}>
+      <div className={styles.panel} data-tour="org-events">
         <div className={styles.panelHead}>
           <h3 className={styles.panelTitle}>Your events</h3>
           <SegmentedToggle

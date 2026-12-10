@@ -99,7 +99,7 @@ export function ProfileHeader({
         </div>
 
         <div className={styles.actions}>
-          <button type="button" className={styles.settingsButton} onClick={onOpenSettings}>
+          <button type="button" className={styles.settingsButton} onClick={onOpenSettings} data-tour="profile-settings">
             <GearSixIcon size={15} weight="bold" />
             Account settings
           </button>

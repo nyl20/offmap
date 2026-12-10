@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { PageTransitionProvider } from '@/components/layout/page-transition-provider';
 import { SiteHeader } from '@/components/layout/site-header';
 import { IntroSplash } from '@/components/splash/intro-splash';
+import { TourProvider } from '@/components/tour/tour-provider';
 import { AuthProvider } from '@/lib/auth-context';
 import { CategoryOrderProvider } from '@/lib/category-order';
 import { MarketProvider } from '@/lib/market-context';
@@ -62,8 +63,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <CategoryOrderProvider>
             <MarketProvider>
               <PageTransitionProvider>
-                <SiteHeader />
-                {children}
+                <TourProvider>
+                  <SiteHeader />
+                  {children}
+                </TourProvider>
               </PageTransitionProvider>
             </MarketProvider>
           </CategoryOrderProvider>

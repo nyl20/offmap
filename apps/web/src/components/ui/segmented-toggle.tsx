@@ -12,6 +12,8 @@ export type SegmentedToggleItem = {
   href?: string;
   /** Present -> renders this icon in place of the text label (label becomes the accessible name only). */
   icon?: React.ReactNode;
+  /** Guided-tour anchor (see components/tour/tours.ts). */
+  tourId?: string;
 };
 
 type SegmentedToggleProps = {
@@ -75,6 +77,7 @@ export function SegmentedToggle({ items, activeKey, onChange, size = 'md', ...re
               aria-selected={isActive}
               aria-label={item.icon ? item.label : undefined}
               title={item.icon ? item.label : undefined}
+              data-tour={item.tourId}
             >
               {content}
             </Link>
@@ -90,6 +93,7 @@ export function SegmentedToggle({ items, activeKey, onChange, size = 'md', ...re
             aria-selected={isActive}
             aria-label={item.icon ? item.label : undefined}
             title={item.icon ? item.label : undefined}
+            data-tour={item.tourId}
             onClick={() => onChange?.(item.key)}
           >
             {content}

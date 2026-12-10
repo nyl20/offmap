@@ -20,7 +20,7 @@ export function CategoryChips({ categories, activeId, onSelect }: CategoryChipsP
   const forYouActive = activeId === null;
 
   return (
-    <div className={styles.row} role="group" aria-label="Browse by category">
+    <div className={styles.row} role="group" aria-label="Browse by category" data-tour="home-categories">
       <button type="button" className={styles.chip} onClick={() => onSelect(null)} aria-pressed={forYouActive}>
         <span className={`${styles.circle} ${forYouActive ? styles.circleActive : ''}`}>
           <SparkleIcon weight="duotone" size={22} />

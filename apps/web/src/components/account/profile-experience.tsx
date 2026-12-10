@@ -6,6 +6,7 @@ import type { OrganizerRow } from '@offmap/db';
 
 import { OrganizerDashboard } from '@/components/organizer/organizer-dashboard';
 import { OrganizerStatusCard } from '@/components/organizer/organizer-status-card';
+import { useAutoTour } from '@/components/tour/tour-provider';
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { useMarketConfig } from '@/lib/market-context';
 import { useProfileActivity } from '@/lib/use-profile-activity';
@@ -42,6 +43,8 @@ export function ProfileExperience({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useAutoTour(isOrganizer ? 'organizer' : 'member');
 
   const counts = useMemo(() => {
     const c = { all: activity.places.length, been: 0, saved: 0, shared: 0 };
@@ -149,7 +152,7 @@ export function ProfileExperience({
       ) : null}
 
       <section className={styles.mapSection} ref={mapSectionRef} aria-labelledby="my-map-title">
-        <div className={styles.mapHead}>
+        <div className={styles.mapHead} data-tour="profile-map">
           <div>
             <span className={styles.eyebrow}>Field notes</span>
             <h2 className={styles.sectionTitle} id="my-map-title">

@@ -30,7 +30,7 @@ export function PlaceCard({ venue, onFavoriteChange }: PlaceCardProps) {
   const showImage = displayImageUrl && !imageFailed;
 
   return (
-    <div className={styles.card}>
+    <div className={styles.card} data-tour="card">
       <Link href={`/venue/${venue.id}`} className={styles.cardLink}>
         <div className={styles.art}>
           {showImage ? (

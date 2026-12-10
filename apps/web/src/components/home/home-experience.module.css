@@ -4,3 +4,10 @@
   gap: 10px;
   margin-bottom: 22px;
 }
+
+/* Tour anchor around the search bar — passes the bar's own flex sizing through. */
+.searchWrap {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}

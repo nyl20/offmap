@@ -1,23 +1,21 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BellIcon, BookmarkSimpleIcon, ChartLineIcon, HouseIcon, MapPinIcon, PlusIcon, UserIcon } from '@phosphor-icons/react/ssr';
-import { getMyOrganizer } from '@offmap/db';
 
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { useAuth } from '@/lib/auth-context';
-import { getBrowserSupabase } from '@/lib/supabase/client';
 import { useUnreadNotifications } from '@/lib/unread-notifications';
+import { useIsApprovedOrganizer } from '@/lib/use-is-approved-organizer';
 import { MarketSwitcher } from './market-switcher';
 import styles from './site-header.module.css';
 
 const NAV_ITEMS = [
   { key: '/suggest', label: 'Suggest an event or place', href: '/suggest', icon: <PlusIcon weight="bold" size={18} /> },
   { key: '/', label: 'Home', href: '/', icon: <HouseIcon weight="regular" size={18} /> },
-  { key: '/discover', label: 'Discover', href: '/discover', icon: <MapPinIcon weight="regular" size={18} /> },
-  { key: '/saved', label: 'Saved', href: '/saved', icon: <BookmarkSimpleIcon weight="regular" size={18} /> },
+  { key: '/discover', label: 'Discover', href: '/discover', icon: <MapPinIcon weight="regular" size={18} />, tourId: 'nav-discover' },
+  { key: '/saved', label: 'Saved', href: '/saved', icon: <BookmarkSimpleIcon weight="regular" size={18} />, tourId: 'nav-saved' },
 ];
 
 // Approved organizers get a Dashboard tab (their /account page) in place of
@@ -26,23 +24,6 @@ const ORGANIZER_NAV_ITEMS = [
   { key: 'dashboard', label: 'Organizer dashboard', href: '/account', icon: <ChartLineIcon weight="bold" size={18} /> },
   ...NAV_ITEMS.slice(1),
 ];
-
-function useIsApprovedOrganizer(userId: string | null): boolean {
-  const [approvedFor, setApprovedFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    getMyOrganizer(getBrowserSupabase(), userId)
-      .then((o) => {
-        if (!cancelled) setApprovedFor(o?.status === 'approved' ? userId : null);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
-  return userId != null && approvedFor === userId;
-}
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -79,7 +60,7 @@ export function SiteHeader() {
               OFFMAP<span className={styles.dot}>.</span>
             </p>
           </Link>
-          <span className={styles.marketWrap}>
+          <span className={styles.marketWrap} data-tour="market-switcher">
             <MarketSwitcher />
           </span>
         </div>

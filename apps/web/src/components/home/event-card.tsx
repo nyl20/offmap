@@ -30,7 +30,7 @@ export function EventCard({ event, onFavoriteChange, hideVenue = false }: EventC
   const showImage = event.imageUrl && !imageFailed;
 
   return (
-    <div className={styles.card}>
+    <div className={styles.card} data-tour="card">
       <Link href={`/event/${event.id}`} className={styles.cardLink}>
         <div className={styles.art}>
           {showImage ? (

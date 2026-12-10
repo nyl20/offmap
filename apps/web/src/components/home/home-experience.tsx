@@ -10,6 +10,7 @@ import { DEFAULT_MARKET_SLUG, expandQuery, getCategoryMeta, toOffmapEvent, type 
 import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { getBrowserSupabase } from '@/lib/supabase/client';
 import { useMarket } from '@/lib/market-context';
+import { useAutoTour } from '@/components/tour/tour-provider';
 import { CardRail } from '@/components/ui/card-rail';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
@@ -143,13 +144,17 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
     void handleSelectCategory(id);
   }
 
+  useAutoTour('welcome');
+
   const isSearchMode = searchTerm.trim().length > 0;
   const drilldownMeta = drilldownCategory ? getCategoryMeta(drilldownCategory) : null;
 
   return (
     <div>
       <div className={styles.searchRow}>
-        <SearchBar onSearch={handleSearch} />
+        <div className={styles.searchWrap} data-tour="home-search">
+          <SearchBar onSearch={handleSearch} />
+        </div>
         <SegmentedToggle
           items={KIND_ITEMS}
           activeKey={kindFilter}
@@ -175,7 +180,7 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
           onBack={() => handleSelectCategory(null)}
         />
       ) : (
-        <>
+        <div data-tour="home-rails">
           <CategoryChips categories={sections.map((s) => s.category)} activeId={null} onSelect={handleSelectCategory} />
           {sections.map((section) => {
             const showEvents = kindFilter !== 'places' && section.events.length > 0;
@@ -217,7 +222,7 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
               </div>
             );
           })}
-        </>
+        </div>
       )}
     </div>
   );

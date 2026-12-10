@@ -18,7 +18,7 @@ export type MapToolRailItem = {
 // the `tools` array passed in from map-view.tsx.
 export function MapToolRail({ tools }: { tools: MapToolRailItem[] }) {
   return (
-    <div className={styles.rail}>
+    <div className={styles.rail} data-tour="map-tools">
       {tools.map((tool) => (
         <button
           key={tool.key}

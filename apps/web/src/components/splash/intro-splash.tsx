@@ -14,6 +14,9 @@ const FALLBACK_TRAVEL_PX = 48; // used only for the one frame before the real st
 
 type Phase = 'playing' | 'finishing' | 'done';
 
+/** Dispatched on window when the splash finishes, so first-visit tours can wait for it. */
+export const SPLASH_DONE_EVENT = 'offmap:splash-done';
+
 // sessionStorage (not localStorage) is the whole trick: it survives a plain
 // page refresh but is cleared when the tab/browser closes, so the splash
 // replays on every fresh open without replaying on every reload.
@@ -105,6 +108,7 @@ export function IntroSplash() {
     timer.current = setTimeout(() => {
       markSeen();
       setPhase('done');
+      window.dispatchEvent(new Event(SPLASH_DONE_EVENT));
     }, SPLASH_FINAL_FADE_MS);
     return () => {
       if (timer.current) clearTimeout(timer.current);

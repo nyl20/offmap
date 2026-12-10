@@ -38,7 +38,7 @@ export function NearbyPanel({ icon, label, items, loading, emptyTitle, emptySubt
   const hiddenCount = items.length - visible.length;
 
   return (
-    <div className={styles.panel}>
+    <div className={styles.panel} data-tour="map-nearby">
       <div className={styles.handle} />
       <div className={styles.head}>
         <h3>

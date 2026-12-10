@@ -96,7 +96,7 @@ export function ProfileStats({ stats, loading, onJumpToMap, onJumpToSquare }: Pr
   const toGo = level.next ? level.next.at - level.points : 0;
 
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} data-tour="profile-stats">
       <div className={styles.tiles}>
         {tiles.map((tile) => (
           <button key={tile.key} type="button" className={`${styles.tile} ${tile.tone}`} onClick={tile.onClick}>

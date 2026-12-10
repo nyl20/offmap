@@ -21,6 +21,7 @@ import { getBrowserSupabase } from '@/lib/supabase/client';
 import { distanceToRouteMeters, haversineMeters, isPointInPolygon } from '@/lib/geo';
 import { CategoryIcon } from '@/lib/icons';
 import { usePageTransition } from '@/components/layout/page-transition-provider';
+import { useAutoTour } from '@/components/tour/tour-provider';
 import { useMarket } from '@/lib/market-context';
 
 import { MapFiltersOverlay, type DiscoverKindFilter } from './map-filters-overlay';
@@ -540,6 +541,8 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     }
     return pins;
   }, [kindFilter, nearbyEvents, venueIds, allVenuesById, organizerPinStyles]);
+
+  useAutoTour('discover');
 
   function handleEventPinClick(eventId: number) {
     router.push(`/event/${eventId}`);
