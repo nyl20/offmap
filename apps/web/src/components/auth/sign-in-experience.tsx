@@ -2,6 +2,13 @@
 
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import {
+  AtIcon,
+  EnvelopeSimpleIcon,
+  LockSimpleIcon,
+  UserIcon,
+  WarningCircleIcon,
+} from '@phosphor-icons/react/ssr';
 
 import { getMyOrganizer } from '@offmap/db';
 import { CATEGORY_IDS, MARKET_SLUGS, MARKETS, type MarketSlug, type OffmapCategory } from '@offmap/shared';
@@ -12,6 +19,8 @@ import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { useMarket } from '@/lib/market-context';
 import { saveOrganizerApplication, type OrganizerApplicationPayload } from '@/lib/organizer-application';
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import { AuthInput } from './auth-input';
+import { AuthCardHead } from './auth-shell';
 import styles from './sign-in-experience.module.css';
 
 type EmailMode = 'sign-in' | 'sign-up' | 'forgot';
@@ -243,43 +252,47 @@ export function SignInExperience({
     setError(null);
   }
 
+
+  function switchMode() {
+    setEmailMode((mode) => (mode === 'sign-up' ? 'sign-in' : 'sign-up'));
+    setSignUpStep('details');
+    setError(null);
+  }
+
   if (emailMode === 'forgot') {
     return (
       <div className={styles.card}>
         {resetSent ? (
-          <div className={styles.form}>
-            <div className={styles.stepHead}>
-              <h2 className={styles.stepTitle}>Check your email</h2>
-              <p className={styles.hint}>
-                If an account matches <strong>{identifier.trim()}</strong>, we’ve sent a link to reset your password. It
-                expires in an hour — open it on this device and browser. Don’t see it? Check your spam folder.
-              </p>
-            </div>
-            <button type="button" className={styles.linkButton} onClick={backToSignIn}>
-              ← Back to sign in
+          <div className={styles.swap} key="reset-sent">
+            <AuthCardHead
+              title="Check your email"
+              subtitle={
+                <>
+                  If an account matches <strong>{identifier.trim()}</strong>, we’ve sent a link to reset your password.
+                  It expires in an hour — open it on this device and browser. Don’t see it? Check your spam folder.
+                </>
+              }
+            />
+            <button type="button" className={styles.submitButton} onClick={backToSignIn}>
+              Back to sign in
             </button>
           </div>
         ) : (
-          <form className={styles.form} onSubmit={handleForgotSubmit}>
-            <div className={styles.stepHead}>
-              <h2 className={styles.stepTitle}>Reset your password</h2>
-              <p className={styles.hint}>
-                Enter your email or username and we’ll email you a link to set a new password.
-              </p>
-            </div>
-            <label className={styles.field}>
-              <span>Email or username</span>
-              <input
-                type="text"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                className={styles.input}
-                autoComplete="username"
-                autoFocus
-                required
-              />
-            </label>
-            {error ? <p className={styles.error}>{error}</p> : null}
+          <form className={`${styles.form} ${styles.swap}`} key="reset-form" onSubmit={handleForgotSubmit}>
+            <AuthCardHead
+              title="Reset your password"
+              subtitle="Enter your email or username and we’ll email you a link to set a new password."
+            />
+            <AuthInput
+              label="Email or username"
+              icon={<EnvelopeSimpleIcon size={18} />}
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              autoComplete="username"
+              autoFocus
+              required
+            />
+            {error ? <ErrorNote message={error} /> : null}
             <button type="submit" className={styles.submitButton} disabled={loading}>
               {loading ? 'Please wait…' : 'Send reset link'}
             </button>
@@ -295,17 +308,14 @@ export function SignInExperience({
   if (emailMode === 'sign-up' && signUpStep === 'categories') {
     return (
       <div className={styles.card}>
-        <form className={styles.form} onSubmit={handleSubmit}>
-          <div className={styles.stepHead}>
-            <span className={styles.stepEyebrow}>Step 2 of 2</span>
-            <h2 className={styles.stepTitle}>What do you want to see first?</h2>
-            <p className={styles.hint}>
-              Drag or use the arrows to rank categories — your top picks lead your home page and map filters. You can
-              change this anytime in account settings.
-            </p>
-          </div>
+        <form className={`${styles.form} ${styles.swap}`} key="categories" onSubmit={handleSubmit}>
+          <AuthCardHead
+            step="Step 2 of 2"
+            title="What do you want to see first?"
+            subtitle="Drag or use the arrows to rank categories — your top picks lead your home page and map filters. You can change this anytime in account settings."
+          />
           <CategoryRanker value={categoryOrder} onChange={setCategoryOrder} />
-          {error ? <p className={styles.error}>{error}</p> : null}
+          {error ? <ErrorNote message={error} /> : null}
           <button type="submit" className={styles.submitButton} disabled={loading}>
             {loading ? 'Please wait…' : 'Create account'}
           </button>
@@ -341,7 +351,7 @@ export function SignInExperience({
   return (
     <>
       {organizerSignUp && applicationStarted ? (
-        <div hidden={!showApplication}>
+        <div hidden={!showApplication} className={styles.applyWrap}>
           <ApplyExperience
             userId={null}
             email={email.trim() || null}
@@ -362,17 +372,37 @@ export function SignInExperience({
   );
 
   function renderDetails() {
+    const signingUp = emailMode === 'sign-up';
     return (
       <div className={styles.card}>
-        <form className={styles.form} onSubmit={handleSubmit}>
-          {emailMode === 'sign-up' ? (
+        <form className={`${styles.form} ${styles.swap}`} key={emailMode} onSubmit={handleSubmit}>
+          {signingUp ? (
+            accountType === 'organizer' ? (
+              <AuthCardHead
+                title="Post your events on OFFMAP"
+                subtitle="Create your account and apply in one go. Approved organizers post straight to the map and get a public page with their socials."
+              />
+            ) : (
+              <AuthCardHead
+                title="Create your account"
+                subtitle="New art shows, museum exhibits, indie bookstores and artist debuts — saved to your own map."
+              />
+            )
+          ) : (
+            <AuthCardHead
+              title="Sign in"
+              subtitle="Save events and places, and pick up where you left off."
+            />
+          )}
+          {signingUp ? (
             <>
               <div className={styles.field}>
-                <span>I want to…</span>
+                <span className={styles.fieldLabel}>I want to…</span>
                 <SegmentedToggle
                   items={ACCOUNT_TYPE_ITEMS}
                   activeKey={accountType}
                   onChange={(key) => setAccountType(key as AccountType)}
+                  className={styles.toggle}
                   aria-label="Account type"
                 />
                 <p className={styles.accountTypeHint}>
@@ -381,35 +411,34 @@ export function SignInExperience({
                     : 'Save events and places, mark where you’ve been, and share photos.'}
                 </p>
               </div>
-              <label className={styles.field}>
-                <span>Username</span>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
-                  className={styles.input}
-                  minLength={3}
-                  maxLength={20}
-                  placeholder="3-20 lowercase letters, numbers, or _"
-                  required
-                />
-              </label>
-              <label className={styles.field}>
-                <span>Email</span>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className={styles.input}
-                  required
-                />
-              </label>
+              <AuthInput
+                label="Username"
+                icon={<AtIcon size={18} />}
+                value={username}
+                onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                minLength={3}
+                maxLength={20}
+                placeholder="3-20 lowercase letters, numbers, or _"
+                autoComplete="username"
+                required
+              />
+              <AuthInput
+                label="Email"
+                type="email"
+                icon={<EnvelopeSimpleIcon size={18} />}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                autoComplete="email"
+                required
+              />
               <div className={styles.field}>
-                <span>Your city</span>
+                <span className={styles.fieldLabel}>Your city</span>
                 <SegmentedToggle
                   items={CITY_ITEMS}
                   activeKey={defaultCity}
                   onChange={(key) => setPickedCity(key as MarketSlug)}
+                  className={styles.toggle}
                   aria-label="Your city"
                 />
                 <p className={styles.accountTypeHint}>
@@ -418,64 +447,70 @@ export function SignInExperience({
               </div>
             </>
           ) : (
-            <label className={styles.field}>
-              <span>Email or username</span>
-              <input
-                type="text"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                className={styles.input}
-                required
-              />
-            </label>
-          )}
-          <label className={styles.field}>
-            <span>Password</span>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={styles.input}
-              minLength={6}
+            <AuthInput
+              label="Email or username"
+              icon={<UserIcon size={18} />}
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              autoComplete="username"
               required
             />
-          </label>
-          {emailMode === 'sign-in' ? (
-            <button
-              type="button"
-              className={`${styles.linkButton} ${styles.forgotLink}`}
-              onClick={() => {
-                setEmailMode('forgot');
-                setResetSent(false);
-                setError(null);
-              }}
-            >
-              Forgot password?
-            </button>
-          ) : null}
-          {error ? <p className={styles.error}>{error}</p> : null}
+          )}
+          <AuthInput
+            label="Password"
+            type="password"
+            icon={<LockSimpleIcon size={18} />}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            minLength={6}
+            autoComplete={signingUp ? 'new-password' : 'current-password'}
+            aside={
+              signingUp ? (
+                <span className={styles.accountTypeHint}>Min. 6 characters</span>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.forgotLink}
+                  onClick={() => {
+                    setEmailMode('forgot');
+                    setResetSent(false);
+                    setError(null);
+                  }}
+                >
+                  Forgot password?
+                </button>
+              )
+            }
+            required
+          />
+          {error ? <ErrorNote message={error} /> : null}
           <button type="submit" className={styles.submitButton} disabled={loading}>
             {loading
               ? 'Please wait…'
-              : emailMode === 'sign-up'
+              : signingUp
                 ? accountType === 'organizer'
                   ? 'Next: your organizer application'
                   : 'Next: pick your categories'
                 : 'Sign in'}
           </button>
-          <button
-            type="button"
-            className={styles.linkButton}
-            onClick={() => {
-              setEmailMode((mode) => (mode === 'sign-up' ? 'sign-in' : 'sign-up'));
-              setSignUpStep('details');
-              setError(null);
-            }}
-          >
-            {emailMode === 'sign-up' ? 'Already have an account? Sign in' : "Don't have an account? Create one"}
-          </button>
+          <p className={styles.switchRow}>
+            {signingUp ? 'Already have an account?' : 'New to OFFMAP?'}
+            <button type="button" className={styles.switchLink} onClick={switchMode}>
+              {signingUp ? 'Sign in' : 'Create an account'}
+            </button>
+          </p>
         </form>
       </div>
     );
   }
+}
+
+/** Inline error callout used across the auth cards. */
+export function ErrorNote({ message }: { message: string }) {
+  return (
+    <p className={styles.error} role="alert">
+      <WarningCircleIcon size={16} weight="bold" />
+      <span>{message}</span>
+    </p>
+  );
 }

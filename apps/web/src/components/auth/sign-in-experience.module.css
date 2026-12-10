@@ -1,97 +1,229 @@
+/* Frosted-glass auth card, shared by sign-in / sign-up, forgot password and
+   reset password. Sits on AuthStage (auth-shell.module.css), whose glow
+   shows through the translucent layers. Type, labels and buttons follow the
+   rest of the site; theme-dependent values are the --auth-* variables
+   below (light mode swaps them for cream + brand green). */
+
 .card {
+  --auth-surface: linear-gradient(160deg, rgba(75, 44, 51, 0.5), rgba(48, 27, 13, 0.62));
+  --auth-border: rgba(255, 255, 255, 0.1);
+  --auth-shadow: 0 30px 70px -30px rgba(0, 0, 0, 0.7);
+  --auth-field-bg: rgba(255, 255, 255, 0.035);
+  --auth-field-bg-hover: rgba(255, 255, 255, 0.055);
+  --auth-field-bg-focus: rgba(255, 255, 255, 0.06);
+  --auth-field-border: rgba(255, 255, 255, 0.09);
+  --auth-field-border-focus: rgba(147, 90, 191, 0.75);
+  --auth-field-inset: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+  --auth-accent-text: #b48ad8;
+
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
+  width: 100%;
   max-width: 420px;
-  margin: 24px 0 64px;
-  padding: 24px;
+  padding: 32px 28px 26px;
   border-radius: var(--radius-lg);
-  background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border);
+  background: var(--auth-surface);
+  border: 1px solid var(--auth-border);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  box-shadow: var(--auth-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: cardIn 0.45s ease both;
+}
+
+:global(:root[data-theme='light']) .card {
+  --auth-surface: linear-gradient(160deg, rgba(255, 253, 246, 0.78), rgba(251, 246, 227, 0.62));
+  --auth-border: rgba(35, 42, 26, 0.12);
+  --auth-shadow: 0 30px 60px -34px rgba(60, 50, 20, 0.35);
+  --auth-field-bg: rgba(255, 253, 246, 0.55);
+  --auth-field-bg-hover: rgba(255, 253, 246, 0.75);
+  --auth-field-bg-focus: rgba(255, 253, 246, 0.92);
+  --auth-field-border: rgba(35, 42, 26, 0.13);
+  --auth-field-border-focus: rgba(67, 119, 66, 0.7);
+  --auth-field-inset: inset 0 1px 2px rgba(60, 50, 20, 0.06);
+  --auth-accent-text: #437742;
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Re-keyed when switching sign-in ↔ sign-up ↔ forgot so the contents
+   crossfade in rather than snapping. */
+.swap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  animation: swapIn 0.35s ease both;
+}
+
+@keyframes swapIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .swap {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .card {
+    padding: 26px 20px 22px;
+  }
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
+
+/* ---------- fields ---------- */
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.labelRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fieldLabel {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text-secondary);
+  transition: color 0.2s ease;
+}
+
+.field:focus-within .fieldLabel {
+  color: var(--auth-accent-text);
+}
+
+.inputWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+  background: var(--auth-field-bg);
+  border: 1px solid var(--auth-field-border);
+  box-shadow: var(--auth-field-inset);
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.inputWrap:hover {
+  background: var(--auth-field-bg-hover);
+}
+
+.inputWrap:focus-within {
+  background: var(--auth-field-bg-focus);
+  border-color: var(--auth-field-border-focus);
+  box-shadow:
+    0 0 0 3px var(--color-mint-soft),
+    var(--auth-field-inset);
+}
+
+.inputIcon {
+  position: absolute;
+  left: 14px;
+  display: flex;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+  transition: color 0.2s ease;
+}
+
+.inputWrap:focus-within .inputIcon {
+  color: var(--auth-accent-text);
+}
+
+/* Field icons follow the field's own idle/focus color in both themes
+   rather than light mode's global --icon-line. */
+.inputIcon svg,
+.reveal svg {
+  color: inherit;
 }
 
 .input {
-  padding: 12px 14px;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-sheet);
-  border: 1px solid var(--color-border);
+  flex: 1;
+  min-width: 0;
+  padding: 13px 14px 13px 42px;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
   color: var(--color-text);
-  font-size: 15px;
   font-family: inherit;
+  font-size: 15px;
   font-weight: 400;
   outline: none;
 }
 
-.input:focus {
-  border-color: var(--color-mint);
+.inputWrapPlain .input {
+  padding-left: 14px;
+}
+
+.input::placeholder {
+  color: var(--color-text-tertiary);
+  opacity: 0.85;
+}
+
+/* Keep browser autofill from painting a solid yellow/blue block over the
+   glass: delay its background change indefinitely. */
+.input:-webkit-autofill,
+.input:-webkit-autofill:hover,
+.input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--color-text);
+  caret-color: var(--color-text);
+  transition: background-color 600000s 0s;
+}
+
+.reveal {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 14px;
+  border: none;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: none;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.reveal:hover,
+.reveal:focus-visible {
+  color: var(--color-text);
+}
+
+/* Segmented toggles (account type, city) sit on the glass as translucent
+   tracks instead of solid blocks. */
+.card .toggle {
+  align-self: flex-start;
+  background: var(--auth-field-bg);
+  border-color: var(--auth-field-border);
+  box-shadow: var(--auth-field-inset);
 }
 
 .hint {
   margin: 0;
   font-size: 13px;
+  line-height: 1.5;
   color: var(--color-text-secondary);
-}
-
-.error {
-  margin: 0;
-  font-size: 13px;
-  color: var(--color-coral);
-}
-
-.submitButton {
-  padding: 12px 20px;
-  border-radius: var(--radius-pill);
-  border: none;
-  background: var(--color-mint);
-  backdrop-filter: blur(8px);
-  color: #fffdf6;
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.submitButton:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.linkButton {
-  background: none;
-  border: none;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 4px 0;
-  text-align: left;
-}
-
-.buttonLink {
-  display: block;
-  text-align: center;
-  text-decoration: none;
-}
-
-.forgotLink {
-  align-self: flex-end;
-  margin-top: -8px;
-  padding: 0;
-  font-size: 12.5px;
 }
 
 .accountTypeHint {
@@ -102,31 +234,156 @@
   color: var(--color-text-tertiary);
 }
 
-/* ---------- sign-up step 2: rank categories ---------- */
-
-.stepHead {
+.error {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.stepEyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
-}
-
-.stepTitle {
+  align-items: flex-start;
+  gap: 8px;
   margin: 0;
-  font-size: 18px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-coral-soft);
+  border: 1px solid rgba(226, 105, 79, 0.32);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--color-coral);
+}
+
+.error svg {
+  flex: none;
+  margin-top: 1px;
+  color: inherit;
+}
+
+/* ---------- buttons & links ---------- */
+
+/* Same as the site's primary buttons: the glassy mint fill + blur. */
+.submitButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+  padding: 13px 20px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-mint);
+  backdrop-filter: blur(8px);
+  color: var(--color-on-fill, #fffdf6);
+  font-size: 14px;
   font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
+.submitButton:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.submitButton:focus-visible {
+  outline: 2px solid var(--auth-accent-text);
+  outline-offset: 3px;
+}
+
+.submitButton:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.buttonLink {
+  text-align: center;
+  text-decoration: none;
+}
+
+.linkButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.linkButton:hover:not(:disabled) {
   color: var(--color-text);
 }
+
+.forgotLink {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.forgotLink:hover {
+  color: var(--auth-accent-text);
+}
+
+.switchRow {
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--auth-field-border);
+  font-size: 13.5px;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.switchLink {
+  margin-left: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.2s ease;
+}
+
+.switchLink:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ---------- step layouts (rank categories, check email) ---------- */
 
 .stepFooter {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+/* Organizer application step: ApplyExperience brings its own (solid) card
+   from organizer-form.module.css — re-skin it as glass to match. */
+.applyWrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.applyWrap > :is(div, form) {
+  width: 100%;
+  margin: 0;
+  background: linear-gradient(160deg, rgba(75, 44, 51, 0.5), rgba(48, 27, 13, 0.62));
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 30px 70px -30px rgba(0, 0, 0, 0.7);
+}
+
+:global(:root[data-theme='light']) .applyWrap > :is(div, form) {
+  background: linear-gradient(160deg, rgba(255, 253, 246, 0.78), rgba(251, 246, 227, 0.62));
+  border-color: rgba(35, 42, 26, 0.12);
+  box-shadow: 0 30px 60px -34px rgba(60, 50, 20, 0.35);
 }

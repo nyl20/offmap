@@ -23,10 +23,12 @@ type SegmentedToggleProps = {
   activeKey: string;
   onChange?: (key: string) => void;
   size?: 'sm' | 'md';
+  /** Extra class on the track (e.g. a translucent skin on glass surfaces). */
+  className?: string;
   'aria-label'?: string;
 };
 
-export function SegmentedToggle({ items, activeKey, onChange, size = 'md', ...rest }: SegmentedToggleProps) {
+export function SegmentedToggle({ items, activeKey, onChange, size = 'md', className: trackClassName, ...rest }: SegmentedToggleProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
@@ -51,7 +53,7 @@ export function SegmentedToggle({ items, activeKey, onChange, size = 'md', ...re
   }, [activeKey, items]);
 
   return (
-    <div className={`${styles.track} ${styles[size]}`} ref={trackRef} role="tablist" aria-label={rest['aria-label']}>
+    <div className={`${styles.track} ${styles[size]}${trackClassName ? ` ${trackClassName}` : ''}`} ref={trackRef} role="tablist" aria-label={rest['aria-label']}>
       {indicator ? (
         <div className={styles.indicator} style={{ transform: `translateX(${indicator.left}px)`, width: indicator.width }} />
       ) : null}

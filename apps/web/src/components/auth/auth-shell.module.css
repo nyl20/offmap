@@ -1,0 +1,134 @@
+/* ---------- stage: backdrop behind the auth card ---------- */
+
+.stage {
+  --auth-glow: rgba(147, 90, 191, 0.24);
+  --auth-contour: rgba(255, 255, 255, 0.05);
+  --auth-mark-bg: #4b2c16;
+  --auth-mark-dot: #935abf;
+
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  justify-content: center;
+  min-height: calc(100dvh / var(--page-zoom) - var(--header-height));
+  padding: 48px 24px 64px;
+}
+
+:global(:root[data-theme='light']) .stage {
+  --auth-glow: rgba(67, 119, 66, 0.16);
+  --auth-contour: rgba(35, 42, 26, 0.07);
+  --auth-mark-bg: #f2e8c9;
+  --auth-mark-dot: #437742;
+}
+
+/* Fixed to the viewport (behind the stage's content, under the sticky
+   header) so the backdrop doesn't stop at a hard line where <main> begins. */
+.ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.glow {
+  position: absolute;
+  top: 8%;
+  left: 50%;
+  width: 70vmin;
+  height: 70vmin;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--auth-glow), transparent);
+}
+
+/* Concentric rings centered behind the card read as topo-map contour
+   lines — the card sits on them like a summit marker. A second, offset set
+   breaks the symmetry so it looks drawn rather than generated. */
+.contours {
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-radial-gradient(ellipse 100% 80% at 50% 38%, transparent 0 38px, var(--auth-contour) 38px 39px),
+    repeating-radial-gradient(ellipse 90% 70% at 88% 92%, transparent 0 52px, var(--auth-contour) 52px 53px);
+  -webkit-mask-image: radial-gradient(ellipse 80% 75% at 50% 40%, #000 35%, transparent 90%);
+  mask-image: radial-gradient(ellipse 80% 75% at 50% 40%, #000 35%, transparent 90%);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 640px;
+}
+
+/* Auto margins center a short card (sign-in) in the leftover height; a
+   tall one (sign-up) just collapses them. */
+.content > :first-child {
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+@media (max-width: 640px) {
+  .stage {
+    padding: 24px 16px 40px;
+  }
+}
+
+/* ---------- card head ---------- */
+
+.head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  text-align: center;
+}
+
+/* Mirrors app/icon.svg: 32×32 square, rx 8, r 7 dot. */
+.mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--auth-mark-bg);
+}
+
+.markDot {
+  width: 17.5px;
+  height: 17.5px;
+  border-radius: 50%;
+  background: var(--auth-mark-dot);
+}
+
+.step {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+/* Same treatment as the other pages' hero titles (sans, 800). */
+.title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  text-wrap: balance;
+  color: var(--color-text);
+}
+
+.subtitle {
+  max-width: 360px;
+  margin: 2px 0 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  text-wrap: pretty;
+  color: var(--color-text-secondary);
+}

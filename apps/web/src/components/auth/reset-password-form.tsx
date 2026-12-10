@@ -2,8 +2,12 @@
 
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { LockSimpleIcon } from '@phosphor-icons/react/ssr';
 
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import { AuthInput } from './auth-input';
+import { AuthCardHead } from './auth-shell';
+import { ErrorNote } from './sign-in-experience';
 import styles from './sign-in-experience.module.css';
 
 export function ResetPasswordForm() {
@@ -37,13 +41,15 @@ export function ResetPasswordForm() {
   if (done) {
     return (
       <div className={styles.card}>
-        <div className={styles.stepHead}>
-          <h2 className={styles.stepTitle}>Password updated</h2>
-          <p className={styles.hint}>You’re signed in. Use your new password next time you sign in.</p>
+        <div className={styles.swap}>
+          <AuthCardHead
+            title="Password updated"
+            subtitle="You’re signed in. Use your new password next time you sign in."
+          />
+          <button type="button" className={styles.submitButton} onClick={() => router.push('/')}>
+            Continue
+          </button>
         </div>
-        <button type="button" className={styles.submitButton} onClick={() => router.push('/')}>
-          Continue
-        </button>
       </div>
     );
   }
@@ -51,32 +57,33 @@ export function ResetPasswordForm() {
   return (
     <div className={styles.card}>
       <form className={styles.form} onSubmit={handleSubmit}>
-        <label className={styles.field}>
-          <span>New password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className={styles.input}
-            autoComplete="new-password"
-            minLength={6}
-            autoFocus
-            required
-          />
-        </label>
-        <label className={styles.field}>
-          <span>Confirm new password</span>
-          <input
-            type="password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            className={styles.input}
-            autoComplete="new-password"
-            minLength={6}
-            required
-          />
-        </label>
-        {error ? <p className={styles.error}>{error}</p> : null}
+        <AuthCardHead
+          title="Set a new password"
+          subtitle="Choose a new password for your account."
+        />
+        <AuthInput
+          label="New password"
+          type="password"
+          icon={<LockSimpleIcon size={18} />}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="new-password"
+          minLength={6}
+          aside={<span className={styles.accountTypeHint}>Min. 6 characters</span>}
+          autoFocus
+          required
+        />
+        <AuthInput
+          label="Confirm new password"
+          type="password"
+          icon={<LockSimpleIcon size={18} />}
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          autoComplete="new-password"
+          minLength={6}
+          required
+        />
+        {error ? <ErrorNote message={error} /> : null}
         <button type="submit" className={styles.submitButton} disabled={loading}>
           {loading ? 'Please wait…' : 'Update password'}
         </button>
