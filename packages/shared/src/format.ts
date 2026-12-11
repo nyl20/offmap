@@ -5,7 +5,7 @@ const NY_TIME_ZONE = 'America/New_York';
 // mean "date only, no specific time" rather than a real midnight start —
 // detect that pattern and label it "All day" instead of a misleading
 // literal time.
-function isAllDay(startTime: string, endTime: string | null): boolean {
+export function isAllDay(startTime: string, endTime: string | null): boolean {
   const start = new Date(startTime);
   if (start.getUTCHours() !== 0 || start.getUTCMinutes() !== 0) return false;
   if (!endTime) return false;

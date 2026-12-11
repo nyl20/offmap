@@ -5,6 +5,7 @@ import { CaretLeftIcon, HeartIcon, MagnifyingGlassIcon, XIcon } from '@phosphor-
 import { CATEGORIES, type CategoryMeta, type OffmapCategory } from '@offmap/shared';
 
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
+import { WhenPill } from '@/components/when/when-pill';
 import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { CategoryIcon } from '@/lib/icons';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -90,6 +91,7 @@ export function MapFiltersOverlay({
 
       {activeCategoryMeta ? (
         <div className={styles.pills}>
+          <WhenPill variant="map" category={activeCategory} />
           <button type="button" className={`${styles.pill} ${styles.backPill}`} onClick={() => onCategoryChange(null)}>
             <CaretLeftIcon weight="bold" size={11} />
             <CategoryIcon category={activeCategoryMeta.id} size={14} weight="regular" />
@@ -115,6 +117,7 @@ export function MapFiltersOverlay({
         </div>
       ) : (
         <div className={styles.pills}>
+          <WhenPill variant="map" />
           <button
             type="button"
             className={`${styles.pill} ${activeCategory === null ? styles.pillActive : ''}`}

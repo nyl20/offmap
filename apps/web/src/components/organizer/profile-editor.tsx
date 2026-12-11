@@ -22,7 +22,7 @@ import styles from './organizer-form.module.css';
 // banner tint and link accent.
 const PIN_EMOJI_SUGGESTIONS = ['🎧', '🎸', '🎤', '🪩', '🎨', '🍸', '🌿', '🛍️', '📚', '🔥', '✨', '🎟️'];
 
-export const ACCENT_PRESETS = ['#a874d8', '#e2694f', '#f0a93e', '#3d7f3c', '#2f6fd6', '#d6457f', '#1f9e9a', '#8a5a2b'];
+export const ACCENT_PRESETS = ['#a874d8', '#e2694f', '#395d52', '#3d7f3c', '#2f6fd6', '#d6457f', '#1f9e9a', '#8a5a2b'];
 
 export function ProfileEditor({ organizer, userId }: { organizer: OrganizerRow; userId: string }) {
   const router = useRouter();

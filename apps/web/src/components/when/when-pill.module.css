@@ -1,0 +1,80 @@
+.pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Same skin as the map overlay's category pills. */
+.map {
+  background: var(--color-map-panel-bg);
+  backdrop-filter: blur(8px);
+  color: var(--icon-line, #c7cde4);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.page {
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.active {
+  border-color: transparent;
+  background: var(--metal-granite);
+  box-shadow: var(--metal-granite-edge);
+  color: var(--color-on-granite);
+  text-shadow: var(--metal-granite-text-shadow);
+}
+
+/* Light mode paints icons navy (--icon-line); on granite they follow the text. */
+.active svg {
+  color: inherit;
+}
+
+.main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px 7px 13px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.page .main {
+  padding: 8px 14px;
+}
+
+.active .main {
+  padding-right: 4px;
+}
+
+.label {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clear {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 5px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.12);
+  color: inherit;
+  cursor: pointer;
+}
+
+.clear:hover {
+  background: rgba(0, 0, 0, 0.22);
+}

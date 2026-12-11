@@ -42,9 +42,9 @@ const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
 const SAVED_SOURCE_ID = 'saved-pins';
 const SAVED_PIN_LAYER = 'saved-pin';
 
-// Static in both themes — globals.css never overrides --color-gold for
-// light mode either, so there's no theme-driven variant to track here.
-const ENDPOINT_END_COLOR = '#f0a93e';
+// Granite (--color-granite), static in both themes. Map paint can't take
+// the CSS metal gradient, so markers use the flat color.
+const ENDPOINT_END_COLOR = '#395d52';
 // Numbered stops between the start and the destination.
 const ENDPOINT_VIA_COLOR = '#4a5878';
 
@@ -234,7 +234,7 @@ const HEART_PATH =
   'M240,102c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0C119.79,228.66,16,172,16,102A62.07,62.07,0,0,1,78,40c20.65,0,38.73,8.88,50,23.89C139.27,48.88,157.35,40,178,40A62.07,62.07,0,0,1,240,102Z';
 const FLAG_PATH =
   'M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z';
-const SAVED_PIN_COLORS = { heart: '#e2694f', flag: '#f0a93e', flagGlyph: '#3a2108' };
+const SAVED_PIN_COLORS = { heart: '#e2694f', flag: '#395d52', flagGlyph: '#e6efec' };
 const SAVED_PIN_IMAGE: Record<SavedPinStatus, string> = {
   saved: 'saved-pin-heart',
   been: 'saved-pin-flag',
@@ -269,7 +269,18 @@ function renderSavedPin(status: SavedPinStatus): ImageData {
   ctx.shadowColor = 'transparent';
   ctx.beginPath();
   ctx.arc(c, c, r - 1.5 * PIN_RATIO, 0, Math.PI * 2);
-  ctx.fillStyle = flag ? SAVED_PIN_COLORS.flag : SAVED_PIN_COLORS.heart;
+  if (flag) {
+    // Brushed granite, like --metal-granite: dark base with a silver glint.
+    const metal = ctx.createLinearGradient(c - r, c - r, c + r, c + r);
+    metal.addColorStop(0, '#2a453d');
+    metal.addColorStop(0.36, '#5f8478');
+    metal.addColorStop(0.46, '#b9ccc5');
+    metal.addColorStop(0.58, SAVED_PIN_COLORS.flag);
+    metal.addColorStop(1, '#2e4c43');
+    ctx.fillStyle = metal;
+  } else {
+    ctx.fillStyle = SAVED_PIN_COLORS.heart;
+  }
   ctx.fill();
   if (flag) drawGlyph(ctx, FLAG_PATH, c + 0.5 * PIN_RATIO, c, r * 1.15, SAVED_PIN_COLORS.flagGlyph);
   else drawGlyph(ctx, HEART_PATH, c, c + 0.5 * PIN_RATIO, r * 1.1, '#ffffff');
@@ -341,9 +352,11 @@ function getMapPaintColors() {
     clusterColor: isLight ? '#97acc8' : '#9AA8E8',
     clusterTextColor: isLight ? '#10261f' : '#25150A',
     pinColor,
-    // A one-off event's location, not a standalone place — a warm amber so
-    // it reads as "temporary" against the permanent pins' green/teal.
-    eventPinColor: isLight ? '#B5700C' : '#F0B74A',
+    // A one-off event's location, not a standalone place — granite with a
+    // silver ring (the site's metal accent). Light mode uses a paler,
+    // silvered granite so it doesn't blur into the moss-green place pins.
+    eventPinColor: isLight ? '#7f9f95' : '#395d52',
+    eventPinStroke: isLight ? '#2a453d' : '#d3e0db',
     // Reuses the pin color so the drawn shape reads as "the same accent",
     // not a fourth unrelated hue.
     drawColor: pinColor,
@@ -461,6 +474,7 @@ export function MapView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const loadedRef = useRef(false);
+  const reportViewportVenuesRef = useRef<() => void>(() => {});
   // A ref (not the raw value) so the mount effect below — deps: [] — can
   // read "whichever market was selected at mount" without needing to list
   // it as a dependency (refs don't trigger exhaustive-deps).
@@ -714,6 +728,13 @@ export function MapView({
         pitch: map.getPitch(),
       });
 
+      reportViewportVenues();
+    });
+
+    // Clusters on screen → the list stays "nearby"; none (zoomed in) → it
+    // lists exactly the venues in view. Also re-run when the pins change
+    // without the camera moving (see the venues effect below).
+    function reportViewportVenues() {
       if (!loadedRef.current) return;
       const clustersOnScreen = map.queryRenderedFeatures({ layers: ['clusters'] });
       if (clustersOnScreen.length > 0) {
@@ -723,7 +744,8 @@ export function MapView({
       const visible = map.queryRenderedFeatures({ layers: VENUE_POINT_LAYERS });
       const ids = [...new Set(visible.map((f) => f.properties?.id as number).filter((id) => id != null))];
       onViewportVenuesChange(ids);
-    });
+    }
+    reportViewportVenuesRef.current = reportViewportVenues;
 
     map.on('load', () => {
       const mapColors = getMapPaintColors();
@@ -840,11 +862,11 @@ export function MapView({
           'circle-color': mapColors.eventPinColor,
           'circle-opacity': 0.9,
           'circle-radius': 5,
-          'circle-stroke-width': 1.5,
-          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.75,
+          'circle-stroke-color': mapColors.eventPinStroke,
         },
       });
-      // Featured events: an amber star. Organizer custom pins still win
+      // Featured events: a granite star. Organizer custom pins still win
       // (they're excluded here and drawn by event-custom-pin below).
       map.addLayer({
         id: 'event-featured-point',
@@ -1388,6 +1410,7 @@ export function MapView({
       map.setPaintProperty('cluster-count', 'text-color', colors.clusterTextColor);
       map.setPaintProperty('unclustered-point', 'circle-color', colors.pinColor);
       map.setPaintProperty('event-point', 'circle-color', colors.eventPinColor);
+      map.setPaintProperty('event-point', 'circle-stroke-color', colors.eventPinStroke);
       setStarImages(map, colors);
       map.setPaintProperty('draw-stroke-line', 'line-color', colors.drawColor);
       map.setPaintProperty('draw-polygon-fill', 'fill-color', colors.drawColor);
@@ -1424,6 +1447,13 @@ export function MapView({
     if (!map || !loadedRef.current) return;
     (map.getSource(SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(toFeatureCollection(venues, false));
     (map.getSource(FEATURED_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(toFeatureCollection(venues, true));
+    // A different set of pins (a filter, a time pick, events arriving) can
+    // add or remove clusters with no camera move — re-check once drawn.
+    const recheck = () => reportViewportVenuesRef.current();
+    map.once('idle', recheck);
+    return () => {
+      map.off('idle', recheck);
+    };
   }, [venues]);
 
   useEffect(() => {

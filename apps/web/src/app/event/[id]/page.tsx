@@ -34,6 +34,7 @@ import { Pill } from '@/components/ui/pill';
 import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { AddToRouteBar } from '@/components/detail/add-to-route-bar';
+import { AddToCalendar } from '@/components/detail/add-to-calendar';
 
 import styles from './page.module.css';
 import railStyles from '@/components/ui/card-rail.module.css';
@@ -206,6 +207,23 @@ export default async function EventDetailPage({ params }: PageProps) {
             </TrackedLinkButton>
             <GoingButton eventId={event.id} initialCount={event.goingCount} />
           </div>
+          <AddToCalendar
+            event={{
+              id: event.id,
+              title: event.title,
+              description: event.description,
+              startTime: event.startTime,
+              endTime: event.endTime,
+              kind: event.kind,
+              location: [event.venue.name, event.venue.address].filter(Boolean).join(', '),
+              url: event.websiteUrl,
+            }}
+            point={
+              event.venue.latitude != null && event.venue.longitude != null
+                ? { lat: event.venue.latitude, lng: event.venue.longitude }
+                : null
+            }
+          />
           <TrackEventView eventId={event.id} />
 
           {event.tags.length > 0 ? (

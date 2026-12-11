@@ -44,7 +44,9 @@
   top: 6px;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: var(--color-gold);
+  background: var(--metal-granite);
+  /* Too thin for the full bezel — just a hairline rim. */
+  box-shadow: 0 0 0 1px rgba(110, 124, 120, 0.5);
 }
 
 .handle:focus-visible {
@@ -324,4 +326,92 @@
   .hiddenOnPhone {
     display: none;
   }
+}
+
+/* ---- "When" agenda ---- */
+
+/* Day heading between agenda groups ("Today", "Saturday, Dec 13"). */
+.groupHead {
+  margin: 10px 6px 2px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-label-accent);
+}
+
+.rowWrap:first-of-type .groupHead {
+  margin-top: 2px;
+}
+
+/* One chip per day of a multi-day window; stays put while the list scrolls. */
+.dayStrip {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  padding: 2px 0 8px;
+  margin-bottom: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--color-bg-sheet);
+  flex: none;
+}
+
+.dayStrip::-webkit-scrollbar {
+  display: none;
+}
+
+.dayChip {
+  flex: none;
+  min-width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dayChipWeekday {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-tertiary);
+}
+
+.dayChipDay {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.dayChipCount {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--color-gold);
+}
+
+.dayChipEmpty {
+  opacity: 0.5;
+}
+
+.dayChipOn {
+  border-color: transparent;
+  background: var(--metal-granite);
+  box-shadow: var(--metal-granite-edge);
+  color: var(--color-on-granite);
+  text-shadow: var(--metal-granite-text-shadow);
+}
+
+.dayChipOn .dayChipWeekday,
+.dayChipOn .dayChipCount {
+  color: inherit;
 }

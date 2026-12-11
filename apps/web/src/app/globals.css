@@ -30,8 +30,41 @@
      consumers pair it with backdrop-filter: blur. */
   --color-mint: rgba(147, 90, 191, 0.6);
   --color-mint-soft: rgba(147, 90, 191, 0.16);
-  --color-gold: #f0a93e;
-  --color-gold-soft: rgba(240, 169, 62, 0.18);
+  /* Granite (#395D52) replaced the honey gold accent on the web (the
+     mobile app's tokens.ts still has gold). It's dark, so it's used two
+     ways:
+       - fills (buttons, active chips, handles) use --metal-granite +
+         --metal-granite-edge (a chrome bezel), with --color-on-granite
+         text: mother-of-pearl here in dark mode, brushed granite-tinted
+         silver in light mode (below);
+       - text, icons, borders and rings use --color-gold, which is now a
+         readable granite "ink": polished silvery sage here on the dark
+         browns, plain granite on light mode's cream.
+     The --color-gold name stays so its ~50 consumers follow along. */
+  --color-granite: #395d52;
+  --color-gold: #a9c4ba;
+  --color-gold-soft: rgba(87, 132, 118, 0.3);
+  /* Both finishes are pale, so text on them is deep granite. */
+  --color-on-granite: #1f362f;
+  --metal-granite-text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  /* Mother-of-pearl, kept earthy: a muted champagne / sage / dusty-rose /
+     sand / slate sheen over an ivory-pearl base, soft grey depth, and
+     gentle glossy diagonal streaks. */
+  --metal-granite:
+    linear-gradient(150deg, rgba(255, 255, 255, 0) 8%, rgba(255, 255, 255, 0.5) 16%, rgba(255, 255, 255, 0) 24%,
+      rgba(255, 255, 255, 0) 44%, rgba(255, 255, 255, 0.38) 52%, rgba(255, 255, 255, 0) 60%,
+      rgba(255, 255, 255, 0) 74%, rgba(255, 255, 255, 0.42) 82%, rgba(255, 255, 255, 0) 90%),
+    radial-gradient(40% 80% at 28% 30%, rgba(120, 116, 106, 0.22), rgba(120, 116, 106, 0) 70%),
+    radial-gradient(35% 70% at 76% 72%, rgba(120, 116, 106, 0.2), rgba(120, 116, 106, 0) 70%),
+    linear-gradient(125deg, rgba(222, 196, 184, 0.55) 0%, rgba(190, 206, 188, 0.55) 22%, rgba(206, 198, 186, 0.5) 42%,
+      rgba(226, 208, 176, 0.55) 60%, rgba(184, 198, 200, 0.5) 78%, rgba(214, 190, 186, 0.5) 100%),
+    #dcd8d0;
+  /* Chrome bezel: dark outer line, bright ring, darker inner lip, a top
+     highlight and a soft drop shadow. */
+  --metal-granite-edge:
+    0 0 0 1px #6c7a76, 0 0 0 2px rgba(236, 242, 240, 0.85), 0 3px 10px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.85), inset 0 0 0 2px rgba(110, 124, 120, 0.45),
+    inset 0 2px 3px rgba(255, 255, 255, 0.7), inset 0 -2px 4px rgba(80, 96, 92, 0.25);
   --color-lavender: #9aa8e8;
   --color-lavender-soft: rgba(154, 168, 232, 0.18);
   --color-coral: #e2694f;
@@ -51,11 +84,11 @@
 
   /* "Trail" accent — the profile page's decorative gradients (avatar ring,
      explorer-level bar, Shared Pics legend). An old-map palette: inked blue
-     → moss → brass, deliberately NOT a purple→pink→orange sunset sweep.
-     Dark: lavender-family blue, soft sage, warm brass against brown/plum. */
+     → moss → silvered granite, deliberately NOT a purple→pink→orange
+     sunset sweep. Dark: lavender-family blue, soft sage, polished silver. */
   --color-trail-1: #9aa8e8;
   --color-trail-2: #8fb996;
-  --color-trail-3: #d4b26a;
+  --color-trail-3: #c3d3cd;
 
   --font-sans: -apple-system, 'SF Pro Display', 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
   /* Display serif used sparingly — only the Town Square (feedback board)
@@ -77,6 +110,18 @@
   --radius-pill: 999px;
 
   --header-height: 72px;
+
+  /* Page backdrop (body::before / body::after, below): a night-map
+     surface instead of a flat fill — faint topographic contours, soft
+     light pools (brand plum, granite, a warm lamp), a vignette and grain. */
+  --topo-color: rgba(236, 206, 172, 0.095);
+  --backdrop:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .16 0 0 0 -.05'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 180px 180px,
+    radial-gradient(ellipse 125% 95% at 50% 42%, rgba(8, 4, 1, 0) 55%, rgba(8, 4, 1, 0.5) 100%),
+    radial-gradient(60% 55% at 90% 4%, rgba(147, 90, 191, 0.18), rgba(147, 90, 191, 0) 70%),
+    radial-gradient(55% 50% at 4% 98%, rgba(87, 132, 118, 0.16), rgba(87, 132, 118, 0) 70%),
+    radial-gradient(45% 40% at 16% 6%, rgba(255, 196, 140, 0.07), rgba(255, 196, 140, 0) 70%),
+    radial-gradient(40% 35% at 70% 62%, rgba(120, 72, 40, 0.1), rgba(120, 72, 40, 0) 70%);
 }
 
 /* Light mode — swapped in by the homepage pull chain (see PullChain), which
@@ -110,10 +155,24 @@
   --icon-line: #1c4286;
 
   /* Trail accent for light mode: navy ink (--icon-line), brand moss green,
-     and ochre — same blue→green→gold story, deep enough to read on cream. */
+     and granite — same blue→green→silver story, deep enough for cream. */
   --color-trail-1: #1c4286;
   --color-trail-2: #437742;
-  --color-trail-3: #b0802a;
+  --color-trail-3: #5e7f74;
+
+  --color-gold: #395d52;
+  --color-gold-soft: rgba(57, 93, 82, 0.16);
+  /* Brushed metal tinted toward granite, kept soft so it doesn't shout
+     on the cream: pale low-contrast bands, faint horizontal brushing, a
+     light top sheen, and a lighter bezel. */
+  --metal-granite:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0 1px, rgba(40, 60, 54, 0.025) 1px 2px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 45%, rgba(30, 50, 44, 0.05) 100%),
+    linear-gradient(90deg, #c4d0cb 0%, #dbe3e0 8%, #f1f5f3 14%, #d6dfdb 23%, #cdd8d3 36%, #e5ebe8 47%, #f4f7f6 52%,
+      #dbe3df 60%, #cfd9d5 73%, #ecf1ef 86%, #d6dfdb 94%, #c2cec9 100%);
+  --metal-granite-edge:
+    0 0 0 1px rgba(111, 130, 123, 0.55), 0 0 0 2px rgba(255, 255, 255, 0.85), 0 2px 5px rgba(42, 69, 61, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.7), inset 0 1px 1px rgba(255, 255, 255, 0.85), inset 0 -1px 2px rgba(60, 82, 75, 0.14);
 
   --color-mint: #437742;
   --color-mint-soft: rgba(67, 119, 66, 0.18);
@@ -123,6 +182,18 @@
   --color-more-card: rgba(67, 119, 66, 0.24);
   --color-more-card-hover: rgba(67, 119, 66, 0.34);
   --color-more-card-border: rgba(67, 119, 66, 0.45);
+
+  /* Parchment map: granite contours, a sunlit middle, aged warm edges, a
+     faint ink-blue and granite wash, uneven paper tone, and paper grain. */
+  --topo-color: rgba(57, 93, 82, 0.1);
+  --backdrop:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .22 0 0 0 0 .1 .2 0 0 0 -.06'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 180px 180px,
+    radial-gradient(ellipse 125% 100% at 50% 44%, rgba(150, 116, 44, 0) 50%, rgba(150, 116, 44, 0.17) 100%),
+    radial-gradient(55% 45% at 50% 28%, rgba(255, 253, 240, 0.6), rgba(255, 253, 240, 0) 75%),
+    radial-gradient(50% 45% at 94% 6%, rgba(28, 66, 134, 0.05), rgba(28, 66, 134, 0) 70%),
+    radial-gradient(55% 50% at 3% 97%, rgba(57, 93, 82, 0.08), rgba(57, 93, 82, 0) 70%),
+    radial-gradient(30% 26% at 74% 66%, rgba(196, 160, 80, 0.07), rgba(196, 160, 80, 0) 70%),
+    radial-gradient(26% 22% at 22% 40%, rgba(196, 160, 80, 0.05), rgba(196, 160, 80, 0) 70%);
 }
 
 /* Phosphor icons default to currentColor; in light mode every icon's line
@@ -183,6 +254,39 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   transition: background-color 0.35s ease, color 0.35s ease;
+}
+
+/* The page backdrop, fixed behind everything (z-index -1 sits above the
+   body color, below all content): light pools, vignette and grain on
+   ::before; topographic contours on ::after, drawn by masking a flat
+   --topo-color with public/textures/topo.svg (scripts/
+   generate-topo-texture.mjs) so each theme picks its own line color. It
+   stays put while the page scrolls over it, like a map under the content. */
+body::before,
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+body::before {
+  background: var(--backdrop);
+}
+
+body::after {
+  background: var(--topo-color);
+  -webkit-mask: url('/textures/topo.svg') 0 0 / 1200px 1200px repeat;
+  mask: url('/textures/topo.svg') 0 0 / 1200px 1200px repeat;
+}
+
+/* Plain background for anyone who asks for more contrast, and on paper. */
+@media (prefers-contrast: more), print {
+  body::before,
+  body::after {
+    display: none;
+  }
 }
 
 a {

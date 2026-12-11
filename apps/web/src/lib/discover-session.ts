@@ -14,7 +14,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { SavedRouteStop } from '@offmap/db';
-import type { MarketSlug, OffmapCategory } from '@offmap/shared';
+import { ANY_TIME, type MarketSlug, type OffmapCategory, type WhenFilter } from '@offmap/shared';
 
 import type { DiscoverKindFilter } from '@/components/discover/map-filters-overlay';
 import type { DirectionsRoute, TravelMode } from './directions';
@@ -26,6 +26,8 @@ export type DiscoverFilters = {
   kindFilter: DiscoverKindFilter;
   activeCategory: OffmapCategory | null;
   activeSubcategory: string | null;
+  /** The "When" filter — shared with Home, so a pick there carries over. */
+  when: WhenFilter;
 };
 
 /** One stop. `key` is its stable identity: `venue:<id>`, `event:<id>`, or
@@ -72,6 +74,7 @@ const DEFAULT_FILTERS: DiscoverFilters = {
   kindFilter: 'all',
   activeCategory: null,
   activeSubcategory: null,
+  when: ANY_TIME,
 };
 
 const DEFAULT_SESSION: DiscoverSession = { viewports: {}, filters: DEFAULT_FILTERS, drawn: null, route: null };
@@ -148,6 +151,10 @@ export function setViewport(market: MarketSlug, viewport: MapViewport) {
 
 export function setFilters(patch: Partial<DiscoverFilters>) {
   update((s) => ({ ...s, filters: { ...s.filters, ...patch } }));
+}
+
+export function setWhen(when: WhenFilter) {
+  setFilters({ when });
 }
 
 // --- draw ----------------------------------------------------------------

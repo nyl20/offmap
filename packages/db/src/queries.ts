@@ -67,9 +67,34 @@ const EVENT_WITH_VENUE_SELECT = `
   )
 `;
 
+/** A time window as ISO strings — see @offmap/shared's when.ts
+ * (serverWindow) for how the app builds one. */
+export type EventTimeWindow = { startsAfter: string; endsBefore: string };
+
+const IN_PROGRESS_GRACE_MS = 3 * 60 * 60 * 1000;
+
+// Overlap with a window, same rule as the nearby_events / search_events
+// RPCs: still going on at startsAfter (3h grace for an unknown end, open-
+// ended exhibitions never end) and starting before endsBefore.
+function withTimeWindow<Q extends { or: (f: string) => Q; lt: (c: string, v: string) => Q }>(query: Q, window: EventTimeWindow): Q {
+  const graceIso = new Date(new Date(window.startsAfter).getTime() - IN_PROGRESS_GRACE_MS).toISOString();
+  return query
+    .lt('start_time', window.endsBefore)
+    .or(
+      `end_time.gte.${window.startsAfter},and(end_time.is.null,start_time.gte.${graceIso}),and(end_time.is.null,event_kind.eq.exhibition)`
+    );
+}
+
 export type GetUpcomingEventsOptions = {
   category?: string;
   limit?: number;
+  /** A time window ("When" filter): events going on at any point in
+   * [startsAfter, endsBefore). Without it: everything starting from now. */
+  window?: EventTimeWindow;
+  /** 'start' = plain chronological (an agenda); default = featured first. */
+  order?: 'featured' | 'start';
+  /** Only regular events, leaving exhibitions out. */
+  excludeExhibitions?: boolean;
   /** Scopes to one market (see @offmap/shared's MARKET_SLUGS) — omit for an
    * explicitly ID-scoped or already geo-scoped caller that doesn't need it. */
   market?: string;
@@ -77,16 +102,15 @@ export type GetUpcomingEventsOptions = {
 
 export async function getUpcomingEvents(
   supabase: SupabaseClient,
-  { category, limit = 24, market }: GetUpcomingEventsOptions = {}
+  { category, limit = 24, market, window, order = 'featured', excludeExhibitions = false }: GetUpcomingEventsOptions = {}
 ): Promise<EventWithVenueRow[]> {
-  let query = supabase
-    .from('events')
-    .select(EVENT_WITH_VENUE_SELECT)
-    .gte('start_time', new Date().toISOString())
-    .order('is_featured', { ascending: false })
-    .order('sort_demoted', { ascending: true })
-    .order('start_time', { ascending: true })
-    .limit(limit);
+  let query = supabase.from('events').select(EVENT_WITH_VENUE_SELECT);
+  query = window ? withTimeWindow(query, window) : query.gte('start_time', new Date().toISOString());
+  if (excludeExhibitions) query = query.eq('event_kind', 'event');
+  if (order === 'featured') {
+    query = query.order('is_featured', { ascending: false }).order('sort_demoted', { ascending: true });
+  }
+  query = query.order('start_time', { ascending: true }).limit(limit);
 
   if (category) {
     query = query.contains('categories', [category]);
@@ -114,14 +138,25 @@ export async function getEventsByIds(
 // Upcoming events at these venues, plus exhibitions there that have already
 // opened but not yet closed — a venue page should list a show for its whole
 // run, not only until its opening day. Callers split the two with
-// isOnView() from @offmap/shared.
-const IN_PROGRESS_GRACE_MS = 3 * 60 * 60 * 1000;
-
+// isOnView() from @offmap/shared. With a window ("When" filter), only
+// what's going on during it.
 export async function getEventsByVenueIds(
   supabase: SupabaseClient,
-  venueIds: number[]
+  venueIds: number[],
+  window?: EventTimeWindow
 ): Promise<EventWithVenueRow[]> {
   if (venueIds.length === 0) return [];
+  if (window) {
+    const { data, error } = await withTimeWindow(
+      supabase.from('events').select(EVENT_WITH_VENUE_SELECT).in('venue_id', venueIds),
+      window
+    )
+      .order('is_featured', { ascending: false })
+      .order('sort_demoted', { ascending: true })
+      .order('start_time', { ascending: true });
+    if (error) throw new Error(`getEventsByVenueIds failed: ${error.message}`);
+    return (data ?? []) as unknown as EventWithVenueRow[];
+  }
   // "Going on" = not over yet: upcoming, exhibitions on view, and events
   // already in progress (3h grace when end_time is unknown). Same rule as
   // venues.live_event_count (refresh_venue_live_event_counts), so a venue's
@@ -145,6 +180,8 @@ export type GetExhibitionsOnViewOptions = {
   market?: string;
   venueIds?: number[];
   limit?: number;
+  /** On view at some point during this window, rather than right now. */
+  window?: EventTimeWindow;
 };
 
 // Exhibitions open right now (opened on or before today, closing later),
@@ -153,7 +190,7 @@ export type GetExhibitionsOnViewOptions = {
 // until it opens and "on view" after; this is the second half.
 export async function getExhibitionsOnView(
   supabase: SupabaseClient,
-  { market, venueIds, limit = 24 }: GetExhibitionsOnViewOptions = {}
+  { market, venueIds, limit = 24, window }: GetExhibitionsOnViewOptions = {}
 ): Promise<EventWithVenueRow[]> {
   if (venueIds && venueIds.length === 0) return [];
   const now = new Date().toISOString();
@@ -161,8 +198,8 @@ export async function getExhibitionsOnView(
     .from('events')
     .select(EVENT_WITH_VENUE_SELECT)
     .eq('event_kind', 'exhibition')
-    .lte('start_time', now)
-    .gte('end_time', now)
+    .lte('start_time', window ? window.endsBefore : now)
+    .gte('end_time', window ? window.startsAfter : now)
     .order('is_featured', { ascending: false })
     .order('sort_demoted', { ascending: true })
     .order('end_time', { ascending: true })
@@ -323,11 +360,14 @@ export async function searchVenueIds(
 export async function searchEvents(
   supabase: SupabaseClient,
   query: SearchQueryInput,
-  { limit = 24, market }: SearchOptions = {}
+  { limit = 24, market, window }: SearchOptions & { window?: EventTimeWindow } = {}
 ): Promise<EventWithVenueRow[]> {
-  const { data, error } = await supabase
-    .rpc('search_events', { p_query: query.text, p_units: query.units, p_market: market ?? null, p_limit: limit })
-    .select(EVENT_WITH_VENUE_SELECT);
+  const base = { p_query: query.text, p_units: query.units, p_market: market ?? null, p_limit: limit };
+  const run = (args: Record<string, unknown>) => supabase.rpc('search_events', args).select(EVENT_WITH_VENUE_SELECT);
+  // Window params only when there's a window; before migration
+  // 20261223000000 they don't exist, so fall back (callers filter exactly).
+  let { data, error } = await run(window ? { ...base, p_starts_after: window.startsAfter, p_ends_before: window.endsBefore } : base);
+  if (error && window && error.code === 'PGRST202') ({ data, error } = await run(base));
   if (error) throw new Error(`searchEvents failed: ${error.message}`);
   return (data ?? []) as unknown as EventWithVenueRow[];
 }
@@ -410,6 +450,8 @@ export type GetNearbyEventsOptions = {
   lng: number;
   radiusMeters: number;
   startsAfter?: string;
+  /** Needs migration 20261223000000 (nearby_events' ends_before). */
+  endsBefore?: string;
 };
 
 // Calls the existing nearby_events(lat, lng, radius_meters, starts_after) SQL
@@ -421,16 +463,34 @@ export type GetNearbyEventsOptions = {
 // instead of issuing a second query.
 export async function getNearbyEvents(
   supabase: SupabaseClient,
-  { lat, lng, radiusMeters, startsAfter }: GetNearbyEventsOptions
+  { lat, lng, radiusMeters, startsAfter, endsBefore }: GetNearbyEventsOptions
 ): Promise<EventRow[]> {
-  const { data, error } = await supabase.rpc('nearby_events', {
-    lat,
-    lng,
-    radius_meters: radiusMeters,
-    ...(startsAfter ? { starts_after: startsAfter } : {}),
-  });
+  const base = { lat, lng, radius_meters: radiusMeters, ...(startsAfter ? { starts_after: startsAfter } : {}) };
+  let { data, error } = await supabase.rpc('nearby_events', endsBefore ? { ...base, ends_before: endsBefore } : base);
+  // Before migration 20261223000000 there's no ends_before: fall back to
+  // the open-ended call (callers filter the window exactly client-side).
+  if (error && endsBefore && error.code === 'PGRST202') {
+    ({ data, error } = await supabase.rpc('nearby_events', base));
+  }
   if (error) throw new Error(`getNearbyEvents failed: ${error.message}`);
   return (data ?? []) as EventRow[];
+}
+
+/** Events per local day ("YYYY-MM-DD" → count) for the date picker's
+ * busy-day dots — event_day_counts RPC (migration 20261223000000). */
+export async function getEventDayCounts(
+  supabase: SupabaseClient,
+  { market, from, to, timeZone, category }: { market: string; from: string; to: string; timeZone: string; category?: string | null }
+): Promise<Map<string, number>> {
+  const { data, error } = await supabase.rpc('event_day_counts', {
+    p_market: market,
+    p_from: from,
+    p_to: to,
+    p_tz: timeZone,
+    p_category: category ?? null,
+  });
+  if (error) throw new Error(`getEventDayCounts failed: ${error.message}`);
+  return new Map(((data ?? []) as { day: string; events: number }[]).map((r) => [r.day, r.events]));
 }
 
 // =========================================================== profiles ====

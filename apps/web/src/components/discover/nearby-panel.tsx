@@ -21,9 +21,16 @@ export type NearbyPanelItem = {
   venue?: { href: string; name: string; more: number };
   /** Where this row would go as a route stop (absent = no known location). */
   routeStop?: RouteStop;
+  /** Agenda heading this row sits under ("Today", "Saturday, Dec 13", "On
+   * view"). Rows arrive sorted; a heading shows where the group changes. */
+  group?: string;
 };
 
+export type DayStripDay = { key: string; weekday: string; day: string; count: number };
+
 const COLLAPSED_COUNT = 10;
+// An agenda reads further before "more" — it's sorted by time, not distance.
+const AGENDA_COLLAPSED_COUNT = 24;
 
 // Mobile bottom sheet only (desktop shows a fixed side panel) — matches the
 // 900px breakpoint in nearby-panel.module.css.
@@ -50,6 +57,9 @@ type NearbyPanelProps = {
   routeStopKeys?: Set<string>;
   /** Phone only: get out of the way of the route planner's sheet. */
   hiddenOnPhone?: boolean;
+  /** Multi-day "When" windows: one chip per day with its count; tapping
+   * one narrows the list to that day. */
+  dayStrip?: { days: DayStripDay[]; active: string | null; onSelect: (key: string | null) => void };
 };
 
 export function NearbyPanel({
@@ -64,9 +74,11 @@ export function NearbyPanel({
   onAddToRoute,
   routeStopKeys,
   hiddenOnPhone = false,
+  dayStrip,
 }: NearbyPanelProps) {
   const [expanded, setExpanded] = useState(false);
-  const visible = expanded ? items : items.slice(0, COLLAPSED_COUNT);
+  const agenda = items.some((item) => item.group);
+  const visible = expanded ? items : items.slice(0, agenda ? AGENDA_COLLAPSED_COUNT : COLLAPSED_COUNT);
   const hiddenCount = items.length - visible.length;
 
   // Bottom-sheet hide/show. Collapsing shrinks the list's height (not a
@@ -177,14 +189,38 @@ export function NearbyPanel({
 
       <div className={styles.listWrap} id={listId} inert={sheetHidden}>
         <div className={styles.list}>
+          {dayStrip && dayStrip.days.length > 1 ? (
+            <div className={styles.dayStrip} role="group" aria-label="Pick a day">
+              {dayStrip.days.map((d) => {
+                const on = dayStrip.active === d.key;
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    className={`${styles.dayChip} ${on ? styles.dayChipOn : ''} ${d.count === 0 ? styles.dayChipEmpty : ''}`}
+                    aria-pressed={on}
+                    aria-label={`${d.weekday} ${d.day}: ${d.count} events`}
+                    onClick={() => dayStrip.onSelect(on ? null : d.key)}
+                  >
+                    <span className={styles.dayChipWeekday}>{d.weekday}</span>
+                    <span className={styles.dayChipDay}>{d.day}</span>
+                    <span className={styles.dayChipCount}>{d.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           {loading ? (
             <EmptyState icon={<MapPinIcon weight="duotone" size={32} />} title="Loading…" />
           ) : items.length === 0 ? (
             <EmptyState icon={<MapPinIcon weight="duotone" size={32} />} title={emptyTitle} subtitle={emptySubtitle} />
           ) : (
             <>
-              {visible.map((item) => (
+              {visible.map((item, i) => (
                 <div key={item.id} className={styles.rowWrap}>
+                  {item.group && item.group !== visible[i - 1]?.group ? (
+                    <p className={styles.groupHead}>{item.group}</p>
+                  ) : null}
                   <div className={styles.rowLine}>
                     <Link href={item.href} className={styles.row} onClick={() => noteMapExit(item.href)}>
                       <RowThumb icon={item.icon} imageUrl={item.imageUrl} />
@@ -220,7 +256,7 @@ export function NearbyPanel({
               ))}
               {hiddenCount > 0 ? (
                 <button type="button" className={styles.more} onClick={() => setExpanded(true)}>
-                  + {hiddenCount} more nearby
+                  + {hiddenCount} more{agenda ? '' : ' nearby'}
                 </button>
               ) : null}
             </>

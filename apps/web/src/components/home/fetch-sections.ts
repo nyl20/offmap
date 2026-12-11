@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import type { VenueRow } from '@offmap/db';
+import type { EventTimeWindow, VenueRow } from '@offmap/db';
 import { getExhibitionsOnView, getUpcomingEvents, getVenues } from '@offmap/db';
-import { CATEGORIES, toOffmapEvent, type CategoryMeta, type OffmapEvent } from '@offmap/shared';
+import { CATEGORIES, toOffmapEvent, type CategoryMeta, type OffmapCategory, type OffmapEvent, type TimedEvent } from '@offmap/shared';
 
 export type Section = { category: CategoryMeta; events: OffmapEvent[]; onView: OffmapEvent[]; places: VenueRow[] };
 
@@ -38,4 +38,56 @@ export async function fetchSections(supabase: SupabaseClient, market: string): P
   // hidden from the homepage rather than rendering an empty rail — Discover
   // still lists all 12 in its filter chips.
   return results.filter((section) => section.events.length > 0 || section.onView.length > 0 || section.places.length > 0);
+}
+
+export type TimedSections = {
+  /** Everything on during the window, all categories, in start order. */
+  happening: OffmapEvent[];
+  /** Per category: its events and shows on view during the window. */
+  byCategory: Map<OffmapCategory, { events: OffmapEvent[]; onView: OffmapEvent[] }>;
+};
+
+// Rows the DB returns for a window are a rough cut (see serverWindow in
+// @offmap/shared's when.ts); `matches` applies the exact rule, so fetch a
+// little extra to still fill a rail after it.
+const TIMED_OVERFETCH = 3;
+export const HAPPENING_LIMIT = 24;
+
+/** Home with a "When" pick: the rails' events for that window. Places
+ * aren't time-bound, so they keep coming from fetchSections. */
+export async function fetchTimedSections(
+  supabase: SupabaseClient,
+  market: string,
+  window: EventTimeWindow,
+  matches: (event: TimedEvent) => boolean
+): Promise<TimedSections> {
+  const keep = (rows: Awaited<ReturnType<typeof getUpcomingEvents>>, limit: number) =>
+    rows.filter(matches).slice(0, limit).map(toOffmapEvent);
+  const [happeningRows, perCategory] = await Promise.all([
+    getUpcomingEvents(supabase, {
+      market,
+      window,
+      order: 'start',
+      excludeExhibitions: true,
+      limit: HAPPENING_LIMIT * TIMED_OVERFETCH,
+    }),
+    Promise.all(
+      CATEGORIES.map(async (category) => {
+        const [eventRows, onViewRows] = await Promise.all([
+          getUpcomingEvents(supabase, {
+            category: category.id,
+            market,
+            window,
+            excludeExhibitions: true,
+            limit: PREVIEW_LIMIT * TIMED_OVERFETCH,
+          }),
+          category.id === ON_VIEW_CATEGORY
+            ? getExhibitionsOnView(supabase, { market, window, limit: PREVIEW_LIMIT })
+            : Promise.resolve([]),
+        ]);
+        return [category.id, { events: keep(eventRows, PREVIEW_LIMIT), onView: keep(onViewRows, PREVIEW_LIMIT) }] as const;
+      })
+    ),
+  ]);
+  return { happening: keep(happeningRows, HAPPENING_LIMIT), byCategory: new Map(perCategory) };
 }

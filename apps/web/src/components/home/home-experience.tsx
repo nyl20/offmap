@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { MagnifyingGlassIcon } from '@phosphor-icons/react/ssr';
+import { CalendarBlankIcon, MagnifyingGlassIcon } from '@phosphor-icons/react/ssr';
 
 import { getExhibitionsOnView, getUpcomingEvents, getVenues, searchEvents, searchVenues } from '@offmap/db';
 import type { VenueRow } from '@offmap/db';
@@ -10,6 +10,7 @@ import { DEFAULT_MARKET_SLUG, expandQuery, getCategoryMeta, toOffmapEvent, type 
 import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { getBrowserSupabase } from '@/lib/supabase/client';
 import { useMarket } from '@/lib/market-context';
+import { useWhen } from '@/lib/use-when';
 import { useAutoTour } from '@/components/tour/tour-provider';
 import { CardRail } from '@/components/ui/card-rail';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -18,10 +19,11 @@ import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { CategoryChips } from './category-chips';
 import { CategoryDrilldown } from './category-drilldown';
 import { EventCard } from './event-card';
-import { fetchSections, ON_VIEW_CATEGORY, PREVIEW_LIMIT, type Section } from './fetch-sections';
+import { fetchSections, fetchTimedSections, ON_VIEW_CATEGORY, PREVIEW_LIMIT, type Section, type TimedSections } from './fetch-sections';
 import { MoreCard } from './more-card';
 import { PlaceCard } from './place-card';
 import { SearchBar } from './search-bar';
+import { WhenRow } from './when-row';
 import styles from './home-experience.module.css';
 
 type KindFilter = 'all' | 'events' | 'places';
@@ -70,6 +72,33 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
 
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
 
+  // "When" (shared with the map): with a time picked, the rails show what's
+  // on then, led by an everything-in-order "What's on" rail.
+  const when = useWhen();
+  const [timed, setTimed] = useState<{ key: string; data: TimedSections | null } | null>(null);
+  const timedKey = `${market}|${when.serverKey}|${(when.when.tod ?? []).join()}`;
+  useEffect(() => {
+    if (!when.server) return;
+    let cancelled = false;
+    const key = timedKey;
+    (async () => {
+      try {
+        const data = await fetchTimedSections(getBrowserSupabase(), market, when.server!, when.matches);
+        if (!cancelled) setTimed({ key, data });
+      } catch (err) {
+        console.error('fetchTimedSections failed', err);
+        if (!cancelled) setTimed({ key, data: null });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // timedKey covers market, window and time of day.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timedKey]);
+  const timedData = when.active && timed?.key === timedKey ? timed.data : null;
+  const timedLoading = when.active && timed?.key !== timedKey;
+
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState<{ events: OffmapEvent[]; places: VenueRow[] } | null>(null);
   const [searching, setSearching] = useState(false);
@@ -100,11 +129,11 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
       // clothes" → thrift shops) — see packages/shared/src/search.ts.
       const query = expandQuery(term);
       const [eventRows, places] = await Promise.all([
-        searchEvents(supabase, query, { limit: SEARCH_LIMIT, market }),
+        searchEvents(supabase, query, { limit: SEARCH_LIMIT, market, window: when.server ?? undefined }),
         searchVenues(supabase, query, { limit: SEARCH_LIMIT, market }),
       ]);
       if (seq !== searchSeqRef.current) return;
-      setSearchResults({ events: eventRows.map(toOffmapEvent), places });
+      setSearchResults({ events: eventRows.filter(when.matches).map(toOffmapEvent), places });
     } catch (err) {
       if (seq !== searchSeqRef.current) return;
       console.error('search failed', err);
@@ -121,13 +150,20 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
     try {
       const supabase = getBrowserSupabase();
       const [eventRows, onViewRows, places] = await Promise.all([
-        getUpcomingEvents(supabase, { category: id, limit: DRILLDOWN_LIMIT, market }),
+        getUpcomingEvents(supabase, {
+          category: id,
+          limit: DRILLDOWN_LIMIT,
+          market,
+          ...(when.server ? { window: when.server, excludeExhibitions: true } : {}),
+        }),
         // Exhibitions already open lead the museums drilldown — see
         // fetch-sections.ts ON_VIEW_CATEGORY.
-        id === ON_VIEW_CATEGORY ? getExhibitionsOnView(supabase, { market, limit: DRILLDOWN_LIMIT }) : Promise.resolve([]),
+        id === ON_VIEW_CATEGORY
+          ? getExhibitionsOnView(supabase, { market, limit: DRILLDOWN_LIMIT, window: when.server ?? undefined })
+          : Promise.resolve([]),
         getVenues(supabase, { category: id, onlyGeocoded: false, limit: DRILLDOWN_LIMIT, market }),
       ]);
-      setDrilldownData({ events: [...onViewRows, ...eventRows].map(toOffmapEvent), places });
+      setDrilldownData({ events: [...onViewRows, ...eventRows].filter(when.matches).map(toOffmapEvent), places });
     } catch (err) {
       console.error('category fetch failed', err);
       setDrilldownData({ events: [], places: [] });
@@ -135,6 +171,19 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
       setDrilldownLoading(false);
     }
   }
+
+  // A new time pick re-runs an open search or category drilldown.
+  const lastWhenKeyRef = useRef(timedKey);
+  useEffect(() => {
+    if (lastWhenKeyRef.current === timedKey) return;
+    lastWhenKeyRef.current = timedKey;
+    // Re-fetches for the new window (the handlers set loading state first).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (searchTerm.trim()) void handleSearch(searchTerm);
+    else if (drilldownCategory) void handleSelectCategory(drilldownCategory);
+    // Only on a new pick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timedKey]);
 
   // A rail's "More" tile opens the same drilldown as the category circles,
   // but it's tapped from further down the page — scroll up so the drilldown
@@ -163,6 +212,7 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
           aria-label="Filter by kind"
         />
       </div>
+      <WhenRow />
 
       {isSearchMode ? (
         searching && !searchResults ? (
@@ -182,29 +232,49 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
       ) : (
         <div data-tour="home-rails">
           <CategoryChips categories={sections.map((s) => s.category)} activeId={null} onSelect={handleSelectCategory} />
+          {when.active && kindFilter !== 'places' ? (
+            timedLoading ? (
+              <EmptyState icon={<CalendarBlankIcon weight="duotone" size={32} />} title="Finding what's on…" />
+            ) : timedData && timedData.happening.length > 0 ? (
+              <CardRail title={`What's on · ${when.label}`}>
+                {timedData.happening.map((event) => (
+                  <EventCard key={event.id} event={event} />
+                ))}
+              </CardRail>
+            ) : (
+              <EmptyState
+                icon={<CalendarBlankIcon weight="duotone" size={32} />}
+                title={`Nothing listed · ${when.label}`}
+                subtitle="Try another day or time — places below are still open to wander."
+              />
+            )
+          ) : null}
           {sections.map((section) => {
-            const showEvents = kindFilter !== 'places' && section.events.length > 0;
-            const showOnView = kindFilter !== 'places' && section.onView.length > 0;
+            const timedSection = when.active ? timedData?.byCategory.get(section.category.id) : undefined;
+            const sectionEvents = when.active ? (timedSection?.events ?? []) : section.events;
+            const sectionOnView = when.active ? (timedSection?.onView ?? []) : section.onView;
+            const showEvents = kindFilter !== 'places' && sectionEvents.length > 0;
+            const showOnView = kindFilter !== 'places' && sectionOnView.length > 0;
             const showPlaces = kindFilter !== 'events' && section.places.length > 0;
             if (!showEvents && !showOnView && !showPlaces) return null;
             return (
               <div key={section.category.id}>
                 {showEvents ? (
                   <CardRail title={section.category.label}>
-                    {section.events.map((event) => (
+                    {sectionEvents.map((event) => (
                       <EventCard key={event.id} event={event} />
                     ))}
-                    {section.events.length >= PREVIEW_LIMIT ? (
+                    {sectionEvents.length >= PREVIEW_LIMIT ? (
                       <MoreCard label={section.category.label} onClick={() => handleMore(section.category.id)} />
                     ) : null}
                   </CardRail>
                 ) : null}
                 {showOnView ? (
-                  <CardRail title="On view now">
-                    {section.onView.map((event) => (
+                  <CardRail title={when.active ? 'On view' : 'On view now'}>
+                    {sectionOnView.map((event) => (
                       <EventCard key={event.id} event={event} />
                     ))}
-                    {section.onView.length >= PREVIEW_LIMIT ? (
+                    {sectionOnView.length >= PREVIEW_LIMIT ? (
                       <MoreCard label={section.category.label} onClick={() => handleMore(section.category.id)} />
                     ) : null}
                   </CardRail>

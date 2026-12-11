@@ -23,7 +23,8 @@ import { useAuth } from '@/lib/auth-context';
 import { useBeenIds } from '@/lib/been';
 import { MAX_ROUTE_STOPS, loadRoutePlan, startRoutePlan, stopKeyForEvent, stopKeyForVenue } from '@/lib/discover-session';
 import { useGoing } from '@/lib/going';
-import { useMarket } from '@/lib/market-context';
+import { useMarket, useMarketConfig } from '@/lib/market-context';
+import { useNow } from '@/lib/use-when';
 import { marketForPoint } from '@/lib/market-for-point';
 import { getBrowserSupabase } from '@/lib/supabase/client';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -31,6 +32,7 @@ import { EventCard } from '@/components/home/event-card';
 import { PlaceCard } from '@/components/home/place-card';
 import { PastEventRow } from './past-event-row';
 import { RouteCard } from './route-card';
+import { SavedCalendar } from './saved-calendar';
 import { SavedHero } from './saved-hero';
 import { SavedToolbar } from './saved-toolbar';
 import { SectionHead } from './section-head';
@@ -50,13 +52,14 @@ import {
 } from './saved-filters';
 import styles from './saved-experience.module.css';
 
-type KindFilter = 'all' | 'events' | 'places' | 'routes';
+type KindFilter = 'all' | 'events' | 'places' | 'routes' | 'calendar';
 
 const KIND_ITEMS = [
   { key: 'all', label: 'All' },
   { key: 'events', label: 'Events' },
   { key: 'places', label: 'Places' },
   { key: 'routes', label: 'Routes' },
+  { key: 'calendar', label: 'Calendar' },
 ];
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
@@ -111,6 +114,11 @@ export function SavedExperience() {
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [routes, setRoutes] = useState<SavedRouteRow[]>([]);
   const [happening, setHappening] = useState<OffmapEvent[]>([]);
+  // Every not-saved event at saved places (happening is a sample of it) —
+  // the calendar marks the days something's on there.
+  const [placeEvents, setPlaceEvents] = useState<OffmapEvent[]>([]);
+  const { timezone } = useMarketConfig();
+  const now = useNow();
   // Everything you'd planted a flag on when the page loaded — saved or not,
   // so un-hearting something you went to doesn't take it off your flags.
   const [flaggedEvents, setFlaggedEvents] = useState<OffmapEvent[]>([]);
@@ -141,6 +149,7 @@ export function SavedExperience() {
       setPlaces([]);
       setRoutes([]);
       setHappening([]);
+      setPlaceEvents([]);
       setFlaggedEvents([]);
       setFlaggedPlaces([]);
       setLoading(false);
@@ -220,6 +229,7 @@ export function SavedExperience() {
         if (cancelled) return;
         const fresh = rows.filter((row) => !savedEventIds.has(row.id)).map((row) => toOffmapEventWithCommunityPhoto(row, SUPABASE_URL));
         setHappening(roundRobinByVenue(fresh, HAPPENING_LIMIT));
+        setPlaceEvents(fresh);
       } catch (err) {
         console.error('failed to load events at saved places', err);
       }
@@ -251,8 +261,8 @@ export function SavedExperience() {
     [events, query, hood, sort]
   );
   const groups = useMemo(
-    () => (loadedAt ? groupEventsByTime(filteredEvents, loadedAt) : { upcoming: [], past: [] }),
-    [filteredEvents, loadedAt]
+    () => (loadedAt ? groupEventsByTime(filteredEvents, loadedAt, timezone) : { upcoming: [], past: [] }),
+    [filteredEvents, loadedAt, timezone]
   );
   const filteredPlaces = useMemo(
     () => sortPlaces(places.filter((p) => placeMatches(p, query, hood)), sort),
@@ -263,6 +273,10 @@ export function SavedExperience() {
     return sort === 'az' ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list;
   }, [routes, query, hood, sort]);
   const filteredHappening = useMemo(() => happening.filter((e) => eventMatches(e, query, hood)), [happening, query, hood]);
+  const filteredPlaceEvents = useMemo(() => {
+    const saved = new Set(events.map((e) => e.id));
+    return placeEvents.filter((e) => !saved.has(e.id) && eventMatches(e, query, hood));
+  }, [placeEvents, events, query, hood]);
 
   const stopsByKey = useMemo(() => {
     const map = new Map<string, SavedRouteStop>();
@@ -385,7 +399,7 @@ export function SavedExperience() {
       router.push('/discover');
       return;
     }
-    if (kind === 'routes') setKind('all');
+    if (kind === 'routes' || kind === 'calendar') setKind('all');
     setPicking(true);
     requestAnimationFrame(() => {
       document.getElementById('saved-pickable')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -509,6 +523,23 @@ export function SavedExperience() {
             </Link>
           </div>
         </div>
+      ) : kind === 'calendar' ? (
+        <SavedCalendar
+          events={filteredEvents}
+          placeEvents={filteredPlaceEvents}
+          goingIds={going.ids}
+          timeZone={timezone}
+          now={now}
+          renderEvent={renderEvent}
+          renderPlaceEvent={(event) => (
+            <EventCard
+              key={event.id}
+              event={event}
+              note={goingNote(event)}
+              onFavoriteChange={(saved) => keepHappening(event, saved)}
+            />
+          )}
+        />
       ) : (
         <>
           {routesVisible ? (

@@ -1,5 +1,5 @@
 import type { SavedRouteRow, VenueRow } from '@offmap/db';
-import { venuePrimaryCategory, type OffmapEvent } from '@offmap/shared';
+import { IN_PROGRESS_GRACE_MS, dayKey, venuePrimaryCategory, type OffmapEvent } from '@offmap/shared';
 
 // Pure helpers behind the Saved page's search / sort / neighborhood chips and
 // its time groups. Kept free of React so they're easy to reason about.
@@ -15,17 +15,7 @@ export const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: 'az', label: 'A–Z' },
 ];
 
-const NY_TIME_ZONE = 'America/New_York';
-// Same "still going on" grace the DB uses when end_time is unknown
-// (getEventsByVenueIds / refresh_venue_live_event_counts).
-const IN_PROGRESS_GRACE_MS = 3 * 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-
-const dayKeyFormat = new Intl.DateTimeFormat('en-CA', { timeZone: NY_TIME_ZONE });
-
-function dayKey(date: Date) {
-  return dayKeyFormat.format(date); // YYYY-MM-DD in NY time
-}
 
 function normalize(text: string | null | undefined) {
   return (text ?? '').toLocaleLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
@@ -113,9 +103,9 @@ function eventEnd(event: OffmapEvent): number | null {
 
 /** Splits saved events into upcoming time buckets (in the given order) and
  * past ones. Order inside each bucket is preserved from the input. */
-export function groupEventsByTime(events: SavedEvent[], now: Date): TimeGroups {
+export function groupEventsByTime(events: SavedEvent[], now: Date, timeZone: string): TimeGroups {
   const nowMs = now.getTime();
-  const today = dayKey(now);
+  const today = dayKey(now, timeZone);
   const buckets: Record<TimeGroupKey, SavedEvent[]> = { today: [], week: [], onView: [], later: [] };
   const past: SavedEvent[] = [];
 
@@ -126,7 +116,7 @@ export function groupEventsByTime(events: SavedEvent[], now: Date): TimeGroups {
       past.push(event);
     } else if (event.kind === 'exhibition' && start.getTime() <= nowMs) {
       buckets.onView.push(event);
-    } else if (dayKey(start) <= today) {
+    } else if (dayKey(start, timeZone) <= today) {
       // Starts today, or already underway.
       buckets.today.push(event);
     } else if (start.getTime() - nowMs < WEEK_MS) {

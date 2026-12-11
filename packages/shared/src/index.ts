@@ -9,3 +9,4 @@ export * from './tokens';
 export * from './types';
 export * from './format';
 export * from './search';
+export * from './when';

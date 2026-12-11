@@ -178,7 +178,8 @@
 }
 
 .badge_end {
-  background: #f0a93e;
+  background: var(--metal-granite);
+  color: var(--color-on-granite);
 }
 
 .badge_via {
@@ -496,7 +497,8 @@
     height: 4px;
     margin: 9px auto 0;
     border-radius: var(--radius-pill);
-    background: var(--color-gold);
+    background: var(--metal-granite);
+    box-shadow: 0 0 0 1px rgba(110, 124, 120, 0.5);
   }
 
   .header {
