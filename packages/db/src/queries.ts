@@ -596,6 +596,29 @@ export async function unsaveVenue(supabase: SupabaseClient, userId: string, venu
   if (error) throw new Error(`unsaveVenue failed: ${error.message}`);
 }
 
+// ================================================= blocked content ====
+// reviews.body and photo_comments.body are checked against a word list by a
+// database trigger (supabase/migrations/20261221000000_text_content_filter.sql),
+// which rejects the write with SQLSTATE 'OMBLK'. Callers already show
+// err.message, so this turns that into something a user can act on instead
+// of "insertReview failed: blocked_content".
+
+export class ContentBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ContentBlockedError';
+  }
+}
+
+function throwWriteError(fnName: string, error: { code?: string; message: string }, what: 'review' | 'comment'): never {
+  if (error.code === 'OMBLK') {
+    throw new ContentBlockedError(
+      `Your ${what} includes language that isn't allowed here. Please edit it and try again.`
+    );
+  }
+  throw new Error(`${fnName} failed: ${error.message}`);
+}
+
 // =========================================================== reviews ====
 // See supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql. Reads
 // are public (RLS: not is_hidden OR auth.uid() = author_id); writes require
@@ -641,7 +664,7 @@ export async function insertReview(supabase: SupabaseClient, input: InsertReview
     })
     .select()
     .single();
-  if (error) throw new Error(`insertReview failed: ${error.message}`);
+  if (error) throwWriteError('insertReview', error, 'review');
   return data as ReviewRow;
 }
 
@@ -651,7 +674,7 @@ export async function updateReview(
   patch: { rating?: number; body?: string | null }
 ): Promise<ReviewRow> {
   const { data, error } = await supabase.from('reviews').update(patch).eq('id', reviewId).select().single();
-  if (error) throw new Error(`updateReview failed: ${error.message}`);
+  if (error) throwWriteError('updateReview', error, 'review');
   return data as ReviewRow;
 }
 
@@ -1017,7 +1040,7 @@ export async function insertPhotoComment(
     .insert({ photo_id: input.photoId, author_id: input.authorId, body: input.body })
     .select()
     .single();
-  if (error) throw new Error(`insertPhotoComment failed: ${error.message}`);
+  if (error) throwWriteError('insertPhotoComment', error, 'comment');
   return data as PhotoCommentRow;
 }
 
