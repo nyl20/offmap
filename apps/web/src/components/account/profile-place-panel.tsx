@@ -205,7 +205,7 @@ function PlaceCard({ place, onBack }: { place: ProfilePlace; onBack: () => void 
           </div>
         )}
         <button type="button" className={styles.backButton} onClick={onBack} aria-label="Back to list">
-          <ArrowLeftIcon size={15} weight="bold" />
+          <ArrowLeftIcon size={18} weight="bold" />
         </button>
         <FavoriteButton kind={place.kind} id={place.id} />
         <BeenButton kind={place.kind} id={place.id} />

@@ -157,7 +157,7 @@ export default function EventDetailScreen() {
                     accessibilityLabel={been ? 'Remove visited mark' : 'Mark as been here'}
                     onPress={handleToggleBeen}
                     style={styles.saveButton}>
-                    <AstronautFlagIcon size={18} color={been ? Palette.sunflowerGold : Palette.mintCream} />
+                    <AstronautFlagIcon size={28} color={been ? Palette.sunflowerGold : Palette.mintCream} />
                   </Pressable>
                   <Pressable
                     accessibilityLabel={saved ? 'Remove from saved' : 'Save'}
@@ -165,7 +165,8 @@ export default function EventDetailScreen() {
                     style={styles.saveButton}>
                     <SymbolView
                       name={{ ios: saved ? 'heart.fill' : 'heart', web: 'favorite' }}
-                      size={20}
+                      size={24}
+                      weight="bold"
                       tintColor={saved ? Palette.coral : Palette.mintCream}
                     />
                   </Pressable>
@@ -477,9 +478,9 @@ const styles = StyleSheet.create({
   },
   saveButton: {
     alignItems: 'center',
-    height: 32,
+    height: 40,
     justifyContent: 'center',
-    width: 32,
+    width: 40,
   },
   categoryLabel: {
     color: Palette.sunflowerGold,

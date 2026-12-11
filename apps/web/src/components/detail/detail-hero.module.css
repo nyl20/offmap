@@ -68,18 +68,31 @@
   position: absolute;
   top: 18px;
   right: 18px;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+}
+
+/* The buttons render card-corner icon sizes (heart 20, astronaut 24); scale
+   them up for the bigger hero buttons. CSS size beats the svg's width/height
+   attributes. */
+.save.save svg {
+  width: 24px;
+  height: 24px;
+}
+
+.been.been svg {
+  width: 28px;
+  height: 28px;
 }
 
 /* Same override, same reasoning, for BeenButton — sits just to the left of
-   .save (18 + 40 + 8 gap). */
+   .save (18 + 44 + 8 gap). */
 .been.been {
   position: absolute;
   top: 18px;
-  right: 66px;
-  width: 40px;
-  height: 40px;
+  right: 70px;
+  width: 44px;
+  height: 44px;
 }
 
 @media (max-width: 640px) {

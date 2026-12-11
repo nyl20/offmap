@@ -170,7 +170,7 @@ export default function TheirMapScreen() {
                   style={styles.markerImage}
                 />
               ) : mode === 'been' ? (
-                <AstronautFlagIcon size={16} color="#fff" />
+                <AstronautFlagIcon size={26} color="#fff" />
               ) : null}
             </Pressable>
           </Mapbox.MarkerView>

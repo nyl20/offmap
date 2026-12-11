@@ -3,8 +3,8 @@
   top: 8px;
   right: 8px;
   z-index: 2;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: none;
   background: rgba(14, 17, 32, 0.55);
@@ -65,12 +65,12 @@
   top: 50%;
   left: 50%;
   width: 2.5px;
-  height: 7px;
-  margin: -3.5px 0 0 -1.25px;
+  height: 8px;
+  margin: -4px 0 0 -1.25px;
   background: var(--color-coral);
   border-radius: 1px;
   transform-origin: center;
-  transform: rotate(calc(var(--i) * 60deg)) translateY(-15px) scaleY(0.4);
+  transform: rotate(calc(var(--i) * 60deg)) translateY(-17px) scaleY(0.4);
   opacity: 0;
   animation: favoriteBurstLine 0.5s ease-out forwards;
 }
@@ -78,14 +78,25 @@
 @keyframes favoriteBurstLine {
   0% {
     opacity: 0;
-    transform: rotate(calc(var(--i) * 60deg)) translateY(-15px) scaleY(0.4);
+    transform: rotate(calc(var(--i) * 60deg)) translateY(-17px) scaleY(0.4);
   }
   25% {
     opacity: 1;
-    transform: rotate(calc(var(--i) * 60deg)) translateY(-19px) scaleY(1);
+    transform: rotate(calc(var(--i) * 60deg)) translateY(-21px) scaleY(1);
   }
   100% {
     opacity: 0;
-    transform: rotate(calc(var(--i) * 60deg)) translateY(-28px) scaleY(1);
+    transform: rotate(calc(var(--i) * 60deg)) translateY(-31px) scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bounce,
+  .burstLine {
+    animation: none;
+  }
+
+  .burst {
+    display: none;
   }
 }

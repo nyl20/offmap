@@ -59,7 +59,9 @@ export function FavoriteButton({ kind, id, onChange, className }: FavoriteButton
       aria-pressed={saved}
       onClick={handleClick}
     >
-      <HeartIcon weight={saved ? 'fill' : 'regular'} size={16} className={bursting ? styles.bounce : undefined} />
+      {/* Bold (not regular) when unsaved, so its line weight matches the
+          astronaut in the neighbouring BeenButton. */}
+      <HeartIcon weight={saved ? 'fill' : 'bold'} size={20} className={bursting ? styles.bounce : undefined} />
       {bursting ? (
         <span className={styles.burst} aria-hidden="true">
           {Array.from({ length: BURST_LINE_COUNT }).map((_, i) => (
