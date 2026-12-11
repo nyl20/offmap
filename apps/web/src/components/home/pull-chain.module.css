@@ -216,10 +216,48 @@
   }
 }
 
-/* Phones: tuck it into the container's 16px side gutter so it doesn't hang
-   over the hero text's right edge either. */
+/* Phones: hang it in the container's 16px side gutter so it doesn't sit
+   over the hero text's right edge. The desktop swing (±15°) doesn't fit
+   there — on a ~170px chain that's ~45px of sideways travel, and every
+   swing to the right ran straight off the screen edge. So phones get a
+   compact swing instead: the same timing and decaying rhythm, but leaning
+   into the page (positive = the grip moves left) with only ~2° — about 6px —
+   toward the edge, which the 10px inset absorbs. */
 @media (max-width: 640px) {
   .mount {
-    right: 4px;
+    right: 10px;
+  }
+}
+
+/* Scoped to no-preference so it can't re-enable the swing that the
+   reduced-motion block above turns off. */
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .swing {
+    animation-name: chainSwingCompact;
+  }
+}
+
+@keyframes chainSwingCompact {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  8% {
+    transform: rotate(11deg);
+  }
+  24% {
+    transform: rotate(-2deg);
+  }
+  42% {
+    transform: rotate(5deg);
+  }
+  60% {
+    transform: rotate(-1.2deg);
+  }
+  78% {
+    transform: rotate(1.6deg);
+  }
+  92% {
+    transform: rotate(-0.3deg);
   }
 }

@@ -3,9 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 
-import { SPLASH_SESSION_SEEN_KEY } from '@offmap/shared';
-
-import { SPLASH_DONE_EVENT } from '@/components/splash/intro-splash';
+import { waitForSplash } from '@/components/splash/splash-state';
 import { useAuth } from '@/lib/auth-context';
 import { TourOverlay } from './tour-overlay';
 import { hasSeenTour, markTourSeen } from './tour-storage';
@@ -32,28 +30,6 @@ type TourContextValue = {
 };
 
 const TourContext = createContext<TourContextValue>({ start: () => {}, activeTourId: null });
-
-function waitForSplash(): Promise<void> {
-  return new Promise((resolve) => {
-    let seen = false;
-    try {
-      seen = window.sessionStorage.getItem(SPLASH_SESSION_SEEN_KEY) === 'true';
-    } catch {
-      // Storage disabled — fall through to the event / timeout.
-    }
-    if (seen) {
-      resolve();
-      return;
-    }
-    const done = () => {
-      window.removeEventListener(SPLASH_DONE_EVENT, done);
-      window.clearTimeout(timer);
-      resolve();
-    };
-    window.addEventListener(SPLASH_DONE_EVENT, done);
-    const timer = window.setTimeout(done, SPLASH_WAIT_MAX_MS);
-  });
-}
 
 export function TourProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -125,7 +101,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
     if (loading || !id) return;
     deepLinkRef.current = null;
     let cancelled = false;
-    void waitForSplash().then(() => {
+    void waitForSplash(SPLASH_WAIT_MAX_MS).then(() => {
       if (!cancelled) start(id);
     });
     return () => {
@@ -208,7 +184,7 @@ export function useAutoTour(id: TourId, enabled = true) {
     if (hasSeenTour(id, def.perUser ? userId : null)) return;
     let cancelled = false;
     let timer: number | undefined;
-    void waitForSplash().then(() => {
+    void waitForSplash(SPLASH_WAIT_MAX_MS).then(() => {
       if (cancelled) return;
       timer = window.setTimeout(() => start(id, { auto: true }), AUTO_START_DELAY_MS);
     });

@@ -9,12 +9,17 @@ export type SplashWord = (typeof SPLASH_WORDS)[number];
 export const SPLASH_LOOPS = 2;
 export const SPLASH_SWAP_COUNT = SPLASH_WORDS.length * SPLASH_LOOPS;
 
-// Session-scoped, not permanent: replays on every fresh app/page open
-// (a new browser tab/session, or an app cold start) but not on a plain
-// page refresh or a brief background/foreground cycle within the same
-// session. See IntroSplash (sessionStorage) and useOnboardingStore
-// (plain in-memory, no persistence) for how each platform honors that.
-export const SPLASH_SESSION_SEEN_KEY = 'offmap-intro-splash-seen';
+// Web: the splash replays only after the site has been away (no open,
+// visible tab) for SPLASH_REPLAY_AFTER_MS. A session-scoped flag wasn't
+// enough on phones — mobile browsers discard background tabs and reload
+// them (dropping sessionStorage), so switching back to the tab an hour
+// later replayed it. 12h of inactivity means it plays roughly once per day
+// for a regular visitor (first open of the morning) and never mid-session.
+// The timestamp (ms epoch) is refreshed on every load and whenever the tab
+// is hidden — see apps/web splash-state.ts. Mobile app: useOnboardingStore
+// (plain in-memory, replays on each cold start).
+export const SPLASH_LAST_ACTIVE_KEY = 'offmap-intro-splash-last-active';
+export const SPLASH_REPLAY_AFTER_MS = 12 * 60 * 60 * 1000;
 // All timing below is 75% of the original values (25% faster overall).
 export const SPLASH_FINAL_FADE_MS = 375;
 

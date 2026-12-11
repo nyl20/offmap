@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 
-import { SPLASH_SESSION_SEEN_KEY } from '@offmap/shared';
+import { SPLASH_LAST_ACTIVE_KEY, SPLASH_REPLAY_AFTER_MS } from '@offmap/shared';
 
 import { PageTransitionProvider } from '@/components/layout/page-transition-provider';
 import { SiteHeader } from '@/components/layout/site-header';
 import { IntroSplash } from '@/components/splash/intro-splash';
 import { SPLASH_PATTERNS } from '@/components/splash/splash-patterns';
+import { SPLASH_DECISION_GLOBAL } from '@/components/splash/splash-state';
 import { TourProvider } from '@/components/tour/tour-provider';
 import { AuthProvider } from '@/lib/auth-context';
 import { CategoryOrderProvider } from '@/lib/category-order';
@@ -34,21 +35,27 @@ const THEME_INIT_SCRIPT = `
   })();
 `;
 
-// Sets data-splash-seen before paint so a visitor who already played the
-// splash this session never gets a flash of it on a plain refresh (see
-// IntroSplash / globals.css). sessionStorage, not localStorage — cleared
-// when the tab/browser closes, so a fresh open replays the splash.
+// Decides, before paint, whether this load plays the splash: only when the
+// site hasn't been in use for SPLASH_REPLAY_AFTER_MS (12h; see
+// splash-state.ts). On a skip it sets data-splash-seen so the server-rendered
+// black screen never flashes (see IntroSplash / globals.css). The decision
+// is left on window for splash-state.ts, so the React side can't disagree
+// with it after the timestamp is refreshed on load.
 // Otherwise (the splash is about to play) it starts downloading the word
 // patterns right away, during HTML parsing, instead of after hydration —
 // returning visitors don't pay for that download.
 const SPLASH_INIT_SCRIPT = `
   (function () {
+    var play = true;
     try {
-      if (sessionStorage.getItem(${JSON.stringify(SPLASH_SESSION_SEEN_KEY)}) === 'true') {
-        document.documentElement.dataset.splashSeen = 'true';
-        return;
-      }
+      var last = Number(localStorage.getItem(${JSON.stringify(SPLASH_LAST_ACTIVE_KEY)}));
+      play = !(last > 0 && Date.now() - last < ${SPLASH_REPLAY_AFTER_MS});
     } catch (e) {}
+    window[${JSON.stringify(SPLASH_DECISION_GLOBAL)}] = play;
+    if (!play) {
+      document.documentElement.dataset.splashSeen = 'true';
+      return;
+    }
     try {
       ${JSON.stringify(Object.values(SPLASH_PATTERNS))}.forEach(function (href) {
         var link = document.createElement('link');

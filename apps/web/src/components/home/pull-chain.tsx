@@ -2,12 +2,15 @@
 
 import { CSSProperties, useEffect, useRef, useState } from 'react';
 
+import { waitForSplash } from '@/components/splash/splash-state';
 import { toggleTheme } from '@/lib/theme';
 import styles from './pull-chain.module.css';
 
 const HIDE_AFTER_MS = 60_000;
 const RETRACT_MS = 600;
 const BEAD_COUNT = 10;
+// Same cap the tours use — never wait on the splash forever.
+const SPLASH_WAIT_MAX_MS = 15_000;
 
 // One entry per bead plus a final entry for the grip — index 0 is nearest
 // the fixed bracket, the last index is the grip at the free end.
@@ -44,6 +47,11 @@ function tugDelay(i: number) {
 // A little easter-egg lamp-pull that doubles as the site's only light/dark
 // control — deliberately homepage-only, not wired into SiteHeader.
 export function PullChain() {
+  // Held back until the intro splash is gone: the drop + swing are one-shot
+  // mount animations, and on a fresh open they used to play out entirely
+  // behind the splash (most noticeable on phones, where every open played
+  // it), so the chain just appeared already still.
+  const [ready, setReady] = useState(false);
   const [visible, setVisible] = useState(true);
   const [retracting, setRetracting] = useState(false);
   const [tugging, setTugging] = useState(false);
@@ -52,13 +60,24 @@ export function PullChain() {
   const retractTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    void waitForSplash(SPLASH_WAIT_MAX_MS).then(() => {
+      if (!cancelled) setReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
     hideTimer.current = setTimeout(() => setRetracting(true), HIDE_AFTER_MS);
     return () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
       if (tugTimer.current) clearTimeout(tugTimer.current);
       if (retractTimer.current) clearTimeout(retractTimer.current);
     };
-  }, []);
+  }, [ready]);
 
   useEffect(() => {
     if (!retracting) return;
@@ -68,7 +87,7 @@ export function PullChain() {
     };
   }, [retracting]);
 
-  if (!visible) return null;
+  if (!ready || !visible) return null;
 
   function handlePull() {
     toggleTheme();

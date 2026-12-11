@@ -2,10 +2,11 @@
 
 import { CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { SPLASH_FINAL_FADE_MS, SPLASH_SWAP_COUNT, SPLASH_SESSION_SEEN_KEY, getSplashSwapDuration, getSplashWordForSwap } from '@offmap/shared';
+import { SPLASH_FINAL_FADE_MS, SPLASH_SWAP_COUNT, getSplashSwapDuration, getSplashWordForSwap } from '@offmap/shared';
 import type { SplashWord } from '@offmap/shared';
 
 import { SPLASH_PATTERNS } from './splash-patterns';
+import { markSplashFinished, splashShouldPlay, startActivityTracking } from './splash-state';
 import styles from './intro-splash.module.css';
 
 const FINAL_HOLD_MS = 244; // 65% of 375ms (the already-25%-faster value) — a further 35% faster.
@@ -18,7 +19,8 @@ const PRELOAD_MAX_WAIT_MS = 2500;
 // 'loading' is what the server renders: a plain black screen, so a first-time
 // visitor never sees the page underneath before the splash mounts. A visitor
 // who already saw it this session has it hidden before paint by
-// SPLASH_INIT_SCRIPT + globals.css, then unmounted on hydration.
+// SPLASH_INIT_SCRIPT + globals.css, then unmounted on hydration. Whether
+// it plays at all is decided in splash-state.ts (12h-of-inactivity rule).
 type Phase = 'loading' | 'playing' | 'finishing' | 'done';
 
 // Each word is painted only by its pattern (background-clip: text), so a word
@@ -39,31 +41,12 @@ function preloadPatterns(): Promise<void> {
   return Promise.race([all, cap]);
 }
 
-/** Dispatched on window when the splash finishes, so first-visit tours can wait for it. */
-export const SPLASH_DONE_EVENT = 'offmap:splash-done';
-
-// sessionStorage (not localStorage) is the whole trick: it survives a plain
-// page refresh but is cleared when the tab/browser closes, so the splash
-// replays on every fresh open without replaying on every reload.
-function readSeen(): boolean {
-  try {
-    return window.sessionStorage.getItem(SPLASH_SESSION_SEEN_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function markSeen() {
-  try {
-    window.sessionStorage.setItem(SPLASH_SESSION_SEEN_KEY, 'true');
-  } catch {
-    // Private browsing / storage disabled — splash will just replay next visit.
-  }
-}
+export { SPLASH_DONE_EVENT } from './splash-state';
 
 export function IntroSplash() {
   const [skip, setSkip] = useState(false);
   const [phase, setPhase] = useState<Phase>('loading');
+  const [skippedEarly, setSkippedEarly] = useState(false);
   const [swapIndex, setSwapIndex] = useState(0);
   const [exiting, setExiting] = useState<{ key: number; word: SplashWord; durationMs: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -90,7 +73,7 @@ export function IntroSplash() {
     return () => ro.disconnect();
   }, [skip, loading]);
 
-  // Layout effect, not a plain effect: it runs before paint. sessionStorage
+  // Layout effect, not a plain effect: it runs before paint. localStorage
   // doesn't exist during SSR, so the server always renders the black
   // 'loading' screen and the seen check has to happen post-mount to avoid a
   // hydration mismatch. A returning visitor never sees that black screen: it
@@ -100,14 +83,20 @@ export function IntroSplash() {
   // attribute the inline script set (see Next's "preventing flash before
   // hydration" guide).
   useLayoutEffect(() => {
-    if (readSeen()) {
+    // Decide first: tracking stamps "active now", which a fresh decision
+    // would otherwise read as a reason to skip.
+    const play = splashShouldPlay();
+    startActivityTracking();
+    if (!play) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSkip(true);
       return;
     }
     let cancelled = false;
     preloadPatterns().then(() => {
-      if (!cancelled) setPhase('playing');
+      // Only from 'loading': a tap during the black preload screen has
+      // already moved on to 'finishing', and must not be restarted.
+      if (!cancelled) setPhase((p) => (p === 'loading' ? 'playing' : p));
     });
     return () => {
       cancelled = true;
@@ -147,16 +136,39 @@ export function IntroSplash() {
   useEffect(() => {
     if (phase !== 'finishing') return;
     timer.current = setTimeout(() => {
-      markSeen();
       setPhase('done');
-      window.dispatchEvent(new Event(SPLASH_DONE_EVENT));
+      markSplashFinished();
     }, SPLASH_FINAL_FADE_MS);
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
   }, [phase]);
 
+  // Keyboard equivalent of the tap-to-skip (the splash root is never focused).
+  const skippable = !skip && (phase === 'loading' || phase === 'playing');
+  useEffect(() => {
+    if (!skippable) return;
+    const onKey = () => {
+      if (phase === 'loading') setSkippedEarly(true);
+      setPhase('finishing');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [skippable, phase]);
+
   if (skip || phase === 'done') return null;
+
+  // Tap anywhere (or press a key) to skip: fades out from wherever the reel
+  // is. The swap effect's cleanup cancels the pending word swap when phase
+  // leaves 'playing'. The splash keeps pointer-events through the fade, so
+  // the skipping tap never lands on the page underneath.
+  function skipToEnd() {
+    if (phase !== 'loading' && phase !== 'playing') return;
+    // Skipped before the reel started: fade the black screen alone rather
+    // than flashing the first word in for the length of the fade.
+    if (phase === 'loading') setSkippedEarly(true);
+    setPhase('finishing');
+  }
 
   const currentWord = getSplashWordForSwap(swapIndex);
   const currentDuration = getSplashSwapDuration(swapIndex);
@@ -166,8 +178,10 @@ export function IntroSplash() {
       id="intro-splash-root"
       className={`${styles.root} ${phase === 'finishing' ? styles.finishing : ''}`}
       style={{ '--fade-ms': `${SPLASH_FINAL_FADE_MS}ms` } as CSSProperties}
+      onClick={skipToEnd}
+      aria-label="Intro: tap to skip"
     >
-      {!loading && (
+      {!loading && !skippedEarly && (
       <div className={styles.textRow}>
         <span>Touch</span>
         <span
