@@ -1,0 +1,153 @@
+.hero {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 40px 0 8px;
+  isolation: isolate;
+}
+
+/* Faint contour lines behind the title — the "you are here" corner of a
+   survey map. Same technique as auth-shell's .contours. */
+.contours {
+  --hero-contour: rgba(255, 255, 255, 0.05);
+  position: absolute;
+  inset: 0 -24px -12px 35%;
+  z-index: -1;
+  background:
+    repeating-radial-gradient(ellipse 70% 90% at 82% 40%, transparent 0 26px, var(--hero-contour) 26px 27px),
+    radial-gradient(ellipse 60% 80% at 82% 40%, var(--color-mint-soft), transparent 70%);
+  -webkit-mask-image: radial-gradient(ellipse 70% 85% at 80% 45%, #000 25%, transparent 85%);
+  mask-image: radial-gradient(ellipse 70% 85% at 80% 45%, #000 25%, transparent 85%);
+  pointer-events: none;
+}
+
+:global(:root[data-theme='light']) .contours {
+  --hero-contour: rgba(28, 66, 134, 0.08);
+}
+
+.copy {
+  min-width: 0;
+}
+
+.title {
+  margin: 0 0 6px;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.subtitle {
+  margin: 0;
+  max-width: 520px;
+  font-size: 15px;
+  color: var(--color-text-secondary);
+}
+
+.ledger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.ledger li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.ledger li::before {
+  content: '';
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.value {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.plot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 20px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-mint);
+  backdrop-filter: blur(8px);
+  color: var(--color-on-fill, #fffdf6);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.plot:hover {
+  transform: translateY(-1px);
+}
+
+.plot:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 3px;
+}
+
+/* Contrast exception: icon on a filled button. */
+.plot svg {
+  color: inherit;
+}
+
+.plotActive {
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text);
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .hero {
+    flex-direction: column;
+    align-items: stretch;
+    padding-top: 28px;
+  }
+  .title {
+    font-size: 30px;
+  }
+  .plot {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plot {
+    transition: none;
+  }
+}
+
+.ledgerLink {
+  color: inherit;
+  text-decoration: underline dashed;
+  text-decoration-color: var(--color-text-tertiary);
+  text-underline-offset: 4px;
+}
+
+.ledgerLink:hover,
+.ledgerLink:focus-visible {
+  color: var(--color-text);
+}

@@ -583,6 +583,27 @@ export async function getSavedVenueIds(supabase: SupabaseClient, userId: string)
   return (data ?? []).map((row) => (row as { venue_id: number }).venue_id);
 }
 
+/** A saved id plus when it was saved — for "recently saved" ordering. */
+export type SavedEntry = { id: number; savedAt: string };
+
+export async function getSavedEventEntries(supabase: SupabaseClient, userId: string): Promise<SavedEntry[]> {
+  const { data, error } = await supabase.from('saved_events').select('event_id, created_at').eq('user_id', userId);
+  if (error) throw new Error(`getSavedEventEntries failed: ${error.message}`);
+  return (data ?? []).map((row) => {
+    const r = row as { event_id: number; created_at: string };
+    return { id: r.event_id, savedAt: r.created_at };
+  });
+}
+
+export async function getSavedVenueEntries(supabase: SupabaseClient, userId: string): Promise<SavedEntry[]> {
+  const { data, error } = await supabase.from('saved_venues').select('venue_id, created_at').eq('user_id', userId);
+  if (error) throw new Error(`getSavedVenueEntries failed: ${error.message}`);
+  return (data ?? []).map((row) => {
+    const r = row as { venue_id: number; created_at: string };
+    return { id: r.venue_id, savedAt: r.created_at };
+  });
+}
+
 export async function getSavedVenues(supabase: SupabaseClient, userId: string): Promise<VenueRow[]> {
   const ids = await getSavedVenueIds(supabase, userId);
   return getVenuesByIds(supabase, ids);

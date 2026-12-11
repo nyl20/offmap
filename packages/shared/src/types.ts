@@ -1,6 +1,7 @@
 import type { EventWithVenueRow, VenueRow } from '@offmap/db';
 
 import { primaryCategory } from './categories';
+import { resolveDisplayImageUrl } from './images';
 
 // UI-facing shapes adapted from packages/db row types — trims ops-only
 // columns (review_status, confidence_score, duplicate_group_id,
@@ -154,4 +155,16 @@ export function toOffmapEvent(row: EventWithVenueRow): OffmapEvent {
     ctaLabel: row.cta_label ?? null,
     venue: toOffmapVenue(row.venues),
   };
+}
+
+/** toOffmapEvent, but a community-uploaded event photo (community_image_path)
+ * wins over the venue-photo fallback when the event has no scraped image.
+ * Separate from toOffmapEvent (rather than an optional parameter) because
+ * that one is passed straight to `.map()`, which would hand it the index. */
+export function toOffmapEventWithCommunityPhoto(row: EventWithVenueRow, supabaseUrl: string): OffmapEvent {
+  const event = toOffmapEvent(row);
+  if (!row.image_url && row.community_image_path) {
+    event.imageUrl = resolveDisplayImageUrl(row, supabaseUrl) ?? event.imageUrl;
+  }
+  return event;
 }

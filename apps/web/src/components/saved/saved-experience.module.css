@@ -1,4 +1,472 @@
-.filterRow {
+.section {
+  padding: 26px 0 6px;
+}
+
+/* Scroll target for "Plot a route" — sits just above the pickable cards,
+   clear of the sticky header. */
+.anchor {
+  scroll-margin-top: calc(var(--header-height) + 16px);
+}
+
+/* Room for the fixed picker bar so it never covers the last row. */
+.pickingPage {
+  padding-bottom: 96px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 22px 18px;
+}
+
+.rail {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 180px;
+  gap: 18px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.rail::-webkit-scrollbar,
+.routeRail::-webkit-scrollbar {
+  display: none;
+}
+
+.rail > *,
+.routeRail > * {
+  scroll-snap-align: start;
+}
+
+/* Routes: one rail, cards about as tall as an event card, so routes and
+   saves share the page rather than routes taking it over. */
+.routeRail {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(270px, 300px);
+  gap: 18px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.routeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 18px;
+}
+
+/* The "plot a new route" tile at the end of the routes rail: a dashed
+   outline, like a trail not yet walked. */
+.newRoute {
   display: flex;
-  padding: 24px 0 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 260px;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+  border: 1.5px dashed var(--color-border);
+  background:
+    repeating-radial-gradient(circle at 85% 20%, transparent 0 18px, var(--color-border) 18px 19px),
+    transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.newRoute:hover,
+.newRoute:focus-visible {
+  border-color: var(--color-mint);
+  background-color: var(--color-mint-soft);
+  outline: none;
+}
+
+.newRouteIcon {
+  width: 46px;
+  height: 46px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: var(--color-mint-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.newRouteTitle {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.newRouteText {
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  max-width: 220px;
+}
+
+/* A one-line nudge in place of the routes rail when there are none yet. */
+.routeInvite {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 22px;
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  border: 1.5px dashed var(--color-border);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.routeInvite span {
+  flex: 1;
+}
+
+.routeInvite strong {
+  color: var(--color-text);
+}
+
+.routeInvite:hover,
+.routeInvite:focus-visible {
+  border-color: var(--color-mint);
+  color: var(--color-text);
+  outline: none;
+}
+
+/* Time groups inside "Coming up". */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.groupLabel {
+  --tone: var(--color-label-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tone);
+}
+
+.groupLabel::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 22%, transparent);
+}
+
+.group_today {
+  --tone: var(--color-coral);
+}
+
+.group_week {
+  --tone: var(--color-gold);
+}
+
+.group_onView {
+  --tone: var(--color-trail-2);
+}
+
+.group_later {
+  --tone: var(--color-label-accent);
+}
+
+.groupCount {
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.youGoing {
+  color: var(--color-trail-2);
+}
+
+.pastList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.moreButton {
+  margin-top: 12px;
+  padding: 8px 2px;
+  border: none;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.moreButton:hover {
+  color: var(--color-text);
+}
+
+.firstRun,
+.noMatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 0 48px;
+}
+
+.firstRunLinks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.pillLink,
+.pillLinkGhost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pillLink {
+  border: none;
+  background: var(--color-mint);
+  backdrop-filter: blur(8px);
+  color: var(--color-on-fill, #fffdf6);
+}
+
+.pillLink svg {
+  color: inherit;
+}
+
+.pillLinkGhost {
+  border: 1px solid var(--color-border);
+  background: none;
+  color: var(--color-text);
+}
+
+/* Fixed picker bar while plotting a route from saves. */
+.pickBar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: 40;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--color-map-panel-bg);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+  animation: pickBarIn 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes pickBarIn {
+  from {
+    transform: translate(-50%, 24px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+.pickDots {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.pickDot,
+.pickDotOn {
+  width: 22px;
+  height: 22px;
+  margin-left: -5px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  border: 2px solid var(--color-bg-sheet);
+}
+
+.pickDots > :first-child {
+  margin-left: 0;
+}
+
+.pickDot {
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text-tertiary);
+}
+
+.pickDotOn {
+  background: var(--color-trail-3);
+  color: var(--color-bg);
+}
+
+.pickText {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pickCancel,
+.pickGo {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pickCancel {
+  border: none;
+  background: none;
+  color: var(--color-text-secondary);
+}
+
+.pickGo {
+  border: none;
+  background: var(--color-mint);
+  color: var(--color-on-fill, #fffdf6);
+}
+
+.pickGo svg {
+  color: inherit;
+}
+
+.pickGo:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Loading skeleton — same shimmer as the profile's place panel. */
+.skeletonWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 26px;
+}
+
+.skeletonHead {
+  width: 160px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-elevated);
+}
+
+.skeleton {
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--color-bg-sheet), var(--color-bg-elevated-2), var(--color-bg-sheet));
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+.skeletonRoute {
+  height: 290px;
+}
+
+.skeletonCard {
+  aspect-ratio: 4 / 5;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .pickBar {
+    gap: 8px;
+  }
+  .pickDots {
+    display: none;
+  }
+  .routeRail {
+    grid-auto-columns: 82%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .pickBar {
+    animation: none;
+  }
+  .newRoute {
+    transition: none;
+  }
+}
+
+/* "Flags planted" — a passport page at the foot of Saved: a faint gold wash
+   and a dashed border like a stamped page, so it reads as a record of where
+   you've been rather than another list of plans. */
+.flagsSection {
+  position: relative;
+  margin-top: 30px;
+  padding: 26px 22px 22px;
+  border-radius: var(--radius-xl);
+  border: 1.5px dashed color-mix(in srgb, var(--color-gold) 40%, transparent);
+  background:
+    radial-gradient(ellipse 60% 80% at 100% 0%, var(--color-gold-soft), transparent 70%),
+    var(--color-bg-alt);
+  scroll-margin-top: calc(var(--header-height) + 16px);
+}
+
+@media (max-width: 640px) {
+  .flagsSection {
+    padding: 22px 14px 16px;
+  }
 }

@@ -1,0 +1,69 @@
+.wrap {
+  margin-bottom: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Dashed like a plotted trail, in the trail gradient, fading out. */
+.rule {
+  flex: 1;
+  height: 2px;
+  min-width: 24px;
+  background: linear-gradient(90deg, var(--color-trail-1), var(--color-trail-2) 45%, var(--color-trail-3) 75%, transparent);
+  opacity: 0.55;
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 7px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 7px);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.action:hover,
+.action:focus-visible {
+  color: var(--color-text);
+}
+
+.subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}

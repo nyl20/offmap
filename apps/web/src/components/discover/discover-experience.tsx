@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { MapPinIcon, MapTrifoldIcon, StarIcon } from '@phosphor-icons/react/ssr';
+import { HeartIcon, MapPinIcon, MapTrifoldIcon, StarIcon } from '@phosphor-icons/react/ssr';
 
 import type { EventRow, EventWithVenueRow, VenueRow } from '@offmap/db';
 import {
@@ -15,10 +15,11 @@ import {
   searchEvents,
   searchVenueIds,
 } from '@offmap/db';
-import { DEFAULT_MARKET_SLUG, MARKETS, type MarketSlug, deriveSubcategoriesForCategory, expandQuery, matchesExpansion, eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue, toOffmapVenue, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
+import { DEFAULT_MARKET_SLUG, type MarketSlug, deriveSubcategoriesForCategory, expandQuery, matchesExpansion, eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue, toOffmapVenue, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
 
 import { publicPhotoUrl } from '@/lib/photo-url';
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import { marketForPoint } from '@/lib/market-for-point';
 import { distanceToRouteMeters, haversineMeters, isPointInPolygon } from '@/lib/geo';
 import { CategoryIcon } from '@/lib/icons';
 import { usePageTransition } from '@/components/layout/page-transition-provider';
@@ -38,9 +39,10 @@ import {
 } from '@/lib/discover-session';
 
 import { MapFiltersOverlay, type DiscoverKindFilter } from './map-filters-overlay';
-import { MapView, type EventPin, type EventPinStyle, type SpatialFilter } from './map-view';
+import { MapView, type EventPin, type EventPinStyle, type SavedMapPin, type SpatialFilter } from './map-view';
 import { NearbyPanel, type NearbyPanelItem } from './nearby-panel';
 import { RouteStopCard, type RouteCandidate } from './route-stop-card';
+import { useSavedMapItems } from './use-saved-map-items';
 import styles from './discover-experience.module.css';
 
 const ROW_ICON_SIZE = 18;
@@ -71,16 +73,6 @@ function venueRouteStop(venue: VenueRow): RouteStop | undefined {
   };
 }
 
-/** The city whose geocoding area contains a point (a saved route's first
- * stop), if any. */
-function marketForPoint(point: { lat: number; lng: number }): MarketSlug | null {
-  for (const config of Object.values(MARKETS)) {
-    const b = config.geocodeBbox;
-    if (point.lng >= b.minLng && point.lng <= b.maxLng && point.lat >= b.minLat && point.lat <= b.maxLat) return config.slug;
-  }
-  return null;
-}
-
 function buildPlaceItem(venue: VenueRow): NearbyPanelItem {
   const hours = formatVenueHours(venue.venue_opening_hours);
   return {
@@ -91,6 +83,30 @@ function buildPlaceItem(venue: VenueRow): NearbyPanelItem {
     imageUrl: venue.image_url,
     title: venue.name,
     subtitle: `${venue.neighborhood ?? venue.address} · ${getCurrentWeekdayLabel()} · ${hours ?? 'Hours not listed'}`,
+  };
+}
+
+/** An event's map pin at its venue (no pin if the venue has no location). */
+function buildEventPin(event: EventRow, venue: VenueRow | undefined, extra: Pick<EventPin, 'featured' | 'pin'>): EventPin | null {
+  if (!venue || venue.latitude == null || venue.longitude == null) return null;
+  return {
+    eventId: event.id,
+    venueId: event.venue_id,
+    lat: venue.latitude,
+    lng: venue.longitude,
+    title: event.title,
+    ...extra,
+    preview: {
+      title: event.title,
+      startTime: event.start_time,
+      endTime: event.end_time,
+      kind: event.event_kind,
+      imageUrl: event.image_url,
+      categories: event.categories,
+      isFree: event.is_free,
+      venueName: venue.name,
+      area: venue.neighborhood ?? venue.address,
+    },
   };
 }
 
@@ -405,7 +421,9 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   const eventVenueIds = useMemo(() => new Set(nearbyEvents.map((e) => e.venue_id)), [nearbyEvents]);
   const visibleVenues = useMemo(
     () =>
-      kindFilter === 'events'
+      kindFilter === 'saves'
+        ? [] // your saves draw as their own heart / flag pins (savedPins)
+        : kindFilter === 'events'
         ? baseFilteredVenues.filter((v) => eventVenueIds.has(v.id))
         : kindFilter === 'featured'
           ? baseFilteredVenues.filter((v) => v.is_featured)
@@ -560,8 +578,79 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     router.push(`/venue/${venue.id}`);
   }
 
+  // "Saves" mode: your hearted and flagged places/events, under the same
+  // search / category / drawn-area / route filters as everything else, in
+  // the selected city only.
+  const savesMode = kindFilter === 'saves';
+  const savedItems = useSavedMapItems(savesMode);
+  const visibleSaves = useMemo(() => {
+    if (!savesMode) return { places: [], events: [] };
+    const searching = searchTerm.trim().length > 0;
+    function passes(
+      point: { lat: number | null; lng: number | null },
+      categories: string[],
+      subCategories: string[],
+      text: string
+    ) {
+      if (point.lat == null || point.lng == null) return false;
+      if (marketForPoint({ lat: point.lat, lng: point.lng }) !== market) return false;
+      if (activeCategory && !categories.includes(activeCategory)) return false;
+      if (activeSubcategory && !subCategories.includes(activeSubcategory)) return false;
+      if (spatialFilter && !isWithinSpatialFilter({ lat: point.lat, lng: point.lng }, spatialFilter)) return false;
+      if (searching && !matchesExpansion(text, { categories, subCategories }, searchExpansion)) return false;
+      return true;
+    }
+    return {
+      places: savedItems.places.filter(({ venue }) =>
+        passes(
+          { lat: venue.latitude, lng: venue.longitude },
+          venue.categories,
+          venue.sub_categories,
+          `${venue.name} ${venue.neighborhood ?? ''} ${venue.city ?? ''}`
+        )
+      ),
+      events: savedItems.events.filter(({ event }) => {
+        const venue = savedItems.venuesById.get(event.venue_id);
+        return passes(
+          { lat: venue?.latitude ?? null, lng: venue?.longitude ?? null },
+          event.categories,
+          event.sub_categories,
+          `${event.title} ${venue?.name ?? ''} ${venue?.neighborhood ?? ''}`
+        );
+      }),
+    };
+  }, [savesMode, savedItems, searchTerm, searchExpansion, market, activeCategory, activeSubcategory, spatialFilter]);
+
+  const savedPins: SavedMapPin[] = useMemo(() => {
+    const pins: SavedMapPin[] = [];
+    for (const { venue, status } of visibleSaves.places) {
+      pins.push({ key: `venue:${venue.id}`, kind: 'venue', venue, status, lat: venue.latitude!, lng: venue.longitude! });
+    }
+    for (const { event, status } of visibleSaves.events) {
+      const pin = buildEventPin(event, savedItems.venuesById.get(event.venue_id), { featured: false });
+      if (pin) pins.push({ key: `event:${event.id}`, kind: 'event', pin, status, lat: pin.lat, lng: pin.lng });
+    }
+    return pins;
+  }, [visibleSaves, savedItems.venuesById]);
+
   const panelItems: NearbyPanelItem[] = useMemo(() => {
     const searching = searchTerm.trim().length > 0;
+
+    // Saves mode lists every visible save, nearest to the map center first
+    // — regardless of cluster/viewport focus, since your saves aren't
+    // clustered.
+    if (savesMode) {
+      const distance = (lat: number | null, lng: number | null) =>
+        mapCenter && lat != null && lng != null ? haversineMeters(mapCenter, { lat, lng }) : Infinity;
+      const rows = [
+        ...visibleSaves.places.map(({ venue }) => ({ d: distance(venue.latitude, venue.longitude), item: buildPlaceItem(venue) })),
+        ...visibleSaves.events.map(({ event }) => {
+          const venue = savedItems.venuesById.get(event.venue_id);
+          return { d: distance(venue?.latitude ?? null, venue?.longitude ?? null), item: buildEventItem(event, savedItems.venuesById) };
+        }),
+      ];
+      return rows.sort((a, b) => a.d - b.d).map((r) => r.item);
+    }
 
     function matchesEvent(event: EventRow) {
       if (kindFilter === 'featured' && !event.is_featured) return false;
@@ -651,10 +740,14 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     allVenuesById,
     kindFilter,
     spatialFilter,
+    savesMode,
+    visibleSaves,
+    savedItems.venuesById,
   ]);
 
-  const panelLabel =
-    panelMode === 'cluster'
+  const panelLabel = savesMode
+    ? 'Your saves'
+    : panelMode === 'cluster'
       ? 'In this cluster'
       : panelMode === 'viewport'
         ? 'Visible on map'
@@ -671,8 +764,9 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   // long as the events fetch takes. Only show it when there's genuinely
   // nothing to show yet; once anything is visible, new results (events
   // included) just appear in place rather than flashing a loading state.
-  const panelLoading =
-    panelItems.length === 0 && (panelMode === 'nearby' ? kindFilter !== 'places' && loadingNearby : loadingFocusEvents);
+  const panelLoading = savesMode
+    ? panelItems.length === 0 && savedItems.loading
+    : panelItems.length === 0 && (panelMode === 'nearby' ? kindFilter !== 'places' && loadingNearby : loadingFocusEvents);
 
   // One-off event locations never appear in `venues` (permanent-only, see
   // packages/db/src/queries.ts) — they still need a pin on the map while
@@ -690,7 +784,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   // pin, and always the star (an organizer's custom pin is dropped there,
   // so that mode shows nothing but stars).
   const eventPins: EventPin[] = useMemo(() => {
-    if (kindFilter === 'places') return [];
+    if (kindFilter === 'places' || kindFilter === 'saves') return [];
     const featuredOnly = kindFilter === 'featured';
     const pins: EventPin[] = [];
     const seen = new Set<number>();
@@ -700,37 +794,22 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       if (featuredOnly && !featured) continue;
       const pin = !featuredOnly && event.organizer_id ? organizerPinStyles.get(event.organizer_id) : undefined;
       if (!pin && !featured && venueIds.has(event.venue_id)) continue; // already shown as a permanent place pin
-      const venue = allVenuesById.get(event.venue_id);
-      if (!venue || venue.latitude == null || venue.longitude == null) continue;
+      const built = buildEventPin(event, allVenuesById.get(event.venue_id), { featured, pin });
+      if (!built) continue;
       seen.add(event.id);
-      pins.push({
-        eventId: event.id,
-        venueId: event.venue_id,
-        lat: venue.latitude,
-        lng: venue.longitude,
-        title: event.title,
-        featured,
-        pin,
-        preview: {
-          title: event.title,
-          startTime: event.start_time,
-          endTime: event.end_time,
-          kind: event.event_kind,
-          imageUrl: event.image_url,
-          categories: event.categories,
-          isFree: event.is_free,
-          venueName: venue.name,
-          area: venue.neighborhood ?? venue.address,
-        },
-      });
+      pins.push(built);
     }
     return pins;
   }, [kindFilter, nearbyEvents, venueIds, allVenuesById, organizerPinStyles]);
 
   const eventPinsRef = useRef(eventPins);
   useEffect(() => {
-    eventPinsRef.current = eventPins;
-  }, [eventPins]);
+    // Saved event pins open the same "Add to route" card while planning.
+    eventPinsRef.current = [
+      ...eventPins,
+      ...savedPins.flatMap((p) => (p.kind === 'event' ? [p.pin] : [])),
+    ];
+  }, [eventPins, savedPins]);
 
   useAutoTour('discover');
 
@@ -782,6 +861,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         onViewportVenuesChange={handleViewportVenuesChange}
         onPointClick={handlePointClick}
         onEventPinClick={handleEventPinClick}
+        savedPins={savedPins}
       />
       <MapFiltersOverlay
         searchTerm={searchTerm}
@@ -798,6 +878,8 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         icon={
           kindFilter === 'places' ? (
             <MapPinIcon weight="regular" size={16} />
+          ) : savesMode ? (
+            <HeartIcon weight="regular" size={16} />
           ) : kindFilter === 'featured' ? (
             <StarIcon weight="regular" size={16} />
           ) : (
@@ -808,7 +890,11 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         items={panelItems}
         loading={panelLoading}
         emptyTitle={
-          kindFilter === 'places'
+          savesMode
+            ? savedItems.signedIn
+              ? 'No saves here'
+              : 'Sign in to see your saves'
+            : kindFilter === 'places'
             ? 'No places match here'
             : kindFilter === 'events'
               ? 'No upcoming events here'
@@ -816,8 +902,16 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
                 ? 'Nothing featured here'
                 : 'Nothing matches here'
         }
-        emptySubtitle={kindFilter === 'places' ? 'Try a different filter or search.' : 'Pan or zoom the map to look somewhere else.'}
-        onClear={panelMode !== 'nearby' ? handleClearFocus : undefined}
+        emptySubtitle={
+          savesMode
+            ? savedItems.signedIn
+              ? 'Heart events and places, or plant a flag where you\'ve been, and they show up here.'
+              : 'Your hearts and flags show up here once you\'re signed in.'
+            : kindFilter === 'places'
+              ? 'Try a different filter or search.'
+              : 'Pan or zoom the map to look somewhere else.'
+        }
+        onClear={panelMode !== 'nearby' && !savesMode ? handleClearFocus : undefined}
         revealSignal={panelRevealSignal}
         onAddToRoute={routePlan ? handleAddNearbyItem : undefined}
         routeStopKeys={routeStopKeys}

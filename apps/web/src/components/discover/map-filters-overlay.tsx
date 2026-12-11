@@ -1,6 +1,6 @@
 'use client';
 
-import { CaretLeftIcon, MagnifyingGlassIcon, XIcon } from '@phosphor-icons/react/ssr';
+import { CaretLeftIcon, HeartIcon, MagnifyingGlassIcon, XIcon } from '@phosphor-icons/react/ssr';
 
 import { CATEGORIES, type CategoryMeta, type OffmapCategory } from '@offmap/shared';
 
@@ -12,14 +12,20 @@ import styles from './map-filters-overlay.module.css';
 
 const getCategoryId = (cat: CategoryMeta) => cat.id;
 
-export type DiscoverKindFilter = 'featured' | 'all' | 'events' | 'places';
+export type DiscoverKindFilter = 'featured' | 'saves' | 'all' | 'events' | 'places';
 
 const KIND_ITEMS = [
   { key: 'featured', label: 'Featured' },
+  { key: 'saves', label: 'Saves' },
   { key: 'all', label: 'All' },
   { key: 'events', label: 'Events' },
   { key: 'places', label: 'Places' },
 ];
+
+// Phones: the row is already tight, so "Saves" shrinks to a heart.
+const PHONE_KIND_ITEMS = KIND_ITEMS.map((item) =>
+  item.key === 'saves' ? { ...item, icon: <HeartIcon weight="bold" size={15} /> } : item
+);
 
 type MapFiltersOverlayProps = {
   searchTerm: string;
@@ -46,7 +52,7 @@ export function MapFiltersOverlay({
 }: MapFiltersOverlayProps) {
   const activeCategoryMeta = CATEGORIES.find((c) => c.id === activeCategory);
   const orderedCategories = useSortedByCategoryOrder(CATEGORIES, getCategoryId);
-  // On phones the search field shares its row with the four-way kind
+  // On phones the search field shares its row with the five-way kind
   // toggle and is only ~100px wide, so the hint shrinks to one word there.
   const isPhone = useMediaQuery('(max-width: 640px)');
 
@@ -73,7 +79,7 @@ export function MapFiltersOverlay({
           ) : null}
         </div>
         <SegmentedToggle
-          items={KIND_ITEMS}
+          items={isPhone ? PHONE_KIND_ITEMS : KIND_ITEMS}
           activeKey={kindFilter}
           onChange={(key) => onKindChange(key as DiscoverKindFilter)}
           size="sm"

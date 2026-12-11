@@ -18,9 +18,11 @@ type EventCardProps = {
   onFavoriteChange?: (saved: boolean) => void;
   // On the venue's own page every card is at that venue — don't repeat it.
   hideVenue?: boolean;
+  /** Optional extra line under the venue (e.g. "12 going" on Saved). */
+  note?: React.ReactNode;
 };
 
-export function EventCard({ event, onFavoriteChange, hideVenue = false }: EventCardProps) {
+export function EventCard({ event, onFavoriteChange, hideVenue = false, note }: EventCardProps) {
   const accent = event.category?.accent ?? 'mint';
   const [imageFailed, setImageFailed] = useState(false);
   // Some sources (Resident Advisor in particular) block hotlinking outright
@@ -49,6 +51,7 @@ export function EventCard({ event, onFavoriteChange, hideVenue = false }: EventC
         <span className={styles.meta}>{formatEventDateTime(event.startTime, event.endTime, event.kind)}</span>
       </Link>
       {hideVenue ? null : <EventCardVenueLine event={event} />}
+      {note ? <span className={styles.note}>{note}</span> : null}
       <FavoriteButton kind="event" id={event.id} onChange={onFavoriteChange} />
       <BeenButton kind="event" id={event.id} />
     </div>

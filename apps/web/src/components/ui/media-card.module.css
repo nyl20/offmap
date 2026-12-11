@@ -109,3 +109,17 @@ a.venueLine:focus-visible .venueName {
   font-weight: 700;
   color: var(--color-text);
 }
+
+/* Optional extra line under a card (EventCard's `note`), e.g. "12 going". */
+.note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}

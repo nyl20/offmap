@@ -39,6 +39,8 @@ const EVENT_SOURCE_ID = 'event-pins';
 const DRAW_SOURCE_ID = 'draw-shape';
 const ROUTE_SOURCE_ID = 'route-lines';
 const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
+const SAVED_SOURCE_ID = 'saved-pins';
+const SAVED_PIN_LAYER = 'saved-pin';
 
 // Static in both themes — globals.css never overrides --color-gold for
 // light mode either, so there's no theme-driven variant to track here.
@@ -114,6 +116,20 @@ export type EventPin = {
   /** What its hover card shows (EventPreviewCard). */
   preview: EventPinPreview;
 };
+
+/** Saved = hearted, been = flag planted, both = a flag with a heart badge. */
+export type SavedPinStatus = 'saved' | 'been' | 'both';
+
+/** One of your own saves / flags on the map ("Saves" mode). Opens and
+ * previews exactly like a place or event pin. */
+export type SavedMapPin = { key: string; lat: number; lng: number; status: SavedPinStatus } & (
+  | { kind: 'venue'; venue: VenueRow }
+  | { kind: 'event'; pin: EventPin }
+);
+
+type SavedPinProperties = { key: string; icon: string; sort: number };
+
+const EMPTY_SAVED_PINS: SavedMapPin[] = [];
 
 /** The hover card currently open: a place pin's, or an event pin's. */
 type HoverPreview = { point: { x: number; y: number }; anchor: 'above' | 'below' } & (
@@ -208,6 +224,87 @@ function renderStar(color: string): ImageData {
   ctx.fillStyle = color;
   ctx.fill();
   return ctx.getImageData(0, 0, size, size);
+}
+
+// "Saves" mode pins: a heart (coral, like a saved FavoriteButton) or a flag
+// (gold, like a marked BeenButton) on a white-rimmed disc. Glyphs are the
+// Phosphor fill-weight paths (256 viewBox) the buttons themselves use.
+const SAVED_PIN_CSS_PX = 30;
+const HEART_PATH =
+  'M240,102c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0C119.79,228.66,16,172,16,102A62.07,62.07,0,0,1,78,40c20.65,0,38.73,8.88,50,23.89C139.27,48.88,157.35,40,178,40A62.07,62.07,0,0,1,240,102Z';
+const FLAG_PATH =
+  'M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z';
+const SAVED_PIN_COLORS = { heart: '#e2694f', flag: '#f0a93e', flagGlyph: '#3a2108' };
+const SAVED_PIN_IMAGE: Record<SavedPinStatus, string> = {
+  saved: 'saved-pin-heart',
+  been: 'saved-pin-flag',
+  both: 'saved-pin-both',
+};
+
+function drawGlyph(ctx: CanvasRenderingContext2D, path: string, cx: number, cy: number, size: number, color: string) {
+  ctx.save();
+  ctx.translate(cx - size / 2, cy - size / 2);
+  ctx.scale(size / 256, size / 256);
+  ctx.fillStyle = color;
+  ctx.fill(new Path2D(path));
+  ctx.restore();
+}
+
+function renderSavedPin(status: SavedPinStatus): ImageData {
+  const size = SAVED_PIN_CSS_PX * PIN_RATIO;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const c = size / 2;
+  const flag = status !== 'saved';
+  const r = c - 5 * PIN_RATIO;
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 3 * PIN_RATIO;
+  ctx.shadowOffsetY = 1.5 * PIN_RATIO;
+  ctx.beginPath();
+  ctx.arc(c, c, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.beginPath();
+  ctx.arc(c, c, r - 1.5 * PIN_RATIO, 0, Math.PI * 2);
+  ctx.fillStyle = flag ? SAVED_PIN_COLORS.flag : SAVED_PIN_COLORS.heart;
+  ctx.fill();
+  if (flag) drawGlyph(ctx, FLAG_PATH, c + 0.5 * PIN_RATIO, c, r * 1.15, SAVED_PIN_COLORS.flagGlyph);
+  else drawGlyph(ctx, HEART_PATH, c, c + 0.5 * PIN_RATIO, r * 1.1, '#ffffff');
+  if (status === 'both') {
+    // A small heart badge on the flag's shoulder: been there and saved it.
+    const bx = c + r * 0.72;
+    const by = c - r * 0.72;
+    const br = 5 * PIN_RATIO;
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    drawGlyph(ctx, HEART_PATH, bx, by + 0.3 * PIN_RATIO, br * 1.5, SAVED_PIN_COLORS.heart);
+  }
+  return ctx.getImageData(0, 0, size, size);
+}
+
+function addSavedPinImages(map: mapboxgl.Map) {
+  for (const status of ['saved', 'been', 'both'] as const) {
+    if (!map.hasImage(SAVED_PIN_IMAGE[status])) {
+      map.addImage(SAVED_PIN_IMAGE[status], renderSavedPin(status), { pixelRatio: PIN_RATIO });
+    }
+  }
+}
+
+function toSavedPinFeatureCollection(pins: SavedMapPin[]): FeatureCollection<Point, SavedPinProperties> {
+  return {
+    type: 'FeatureCollection',
+    features: pins.map((p) => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+      // Flags draw above hearts where they overlap.
+      properties: { key: p.key, icon: SAVED_PIN_IMAGE[p.status], sort: p.status === 'saved' ? 0 : 1 },
+    })),
+  };
 }
 
 function setStarImages(map: mapboxgl.Map, colors: { pinColor: string; eventPinColor: string }) {
@@ -346,6 +443,8 @@ type MapViewProps = {
   onPointClick: (venue: VenueRow, originRect: DOMRect) => void;
   /** An event pin was clicked and should navigate straight to that event. */
   onEventPinClick: (eventId: number) => void;
+  /** Your saves and flags, drawn as heart / flag pins ("Saves" mode). */
+  savedPins?: SavedMapPin[];
 };
 
 export function MapView({
@@ -357,6 +456,7 @@ export function MapView({
   onViewportVenuesChange,
   onPointClick,
   onEventPinClick,
+  savedPins = EMPTY_SAVED_PINS,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
@@ -371,6 +471,8 @@ export function MapView({
   const eventPinsRef = useRef(eventPins);
   const eventPinsByIdRef = useRef<Map<number, EventPin>>(new Map());
   const pinStylesRef = useRef<Map<string, EventPinStyle>>(new Map());
+  const savedPinsRef = useRef(savedPins);
+  const savedPinsByKeyRef = useRef<Map<string, SavedMapPin>>(new Map());
   const [failed, setFailed] = useState(false);
 
   const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
@@ -464,6 +566,11 @@ export function MapView({
         : { center: marketConfig.mapCenter, zoom: marketConfig.mapZoom, bearing: 0, pitch: 0 }
     );
   }, [marketConfig]);
+
+  useEffect(() => {
+    savedPinsRef.current = savedPins;
+    savedPinsByKeyRef.current = new Map(savedPins.map((p) => [p.key, p]));
+  }, [savedPins]);
 
   useEffect(() => {
     eventPinsRef.current = eventPins;
@@ -768,6 +875,36 @@ export function MapView({
         },
       });
 
+      // Your saves and flags ("Saves" mode) — above every other pin.
+      addSavedPinImages(map);
+      map.addSource(SAVED_SOURCE_ID, { type: 'geojson', data: toSavedPinFeatureCollection(savedPinsRef.current) });
+      map.addLayer({
+        id: SAVED_PIN_LAYER,
+        type: 'symbol',
+        source: SAVED_SOURCE_ID,
+        layout: {
+          'icon-image': ['get', 'icon'],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': ['get', 'sort'],
+        },
+      });
+      map.on('click', SAVED_PIN_LAYER, (e) => {
+        if (isMapInteractionSuspended()) return;
+        const key = e.features?.[0]?.properties?.key as string | undefined;
+        const saved = key ? savedPinsByKeyRef.current.get(key) : undefined;
+        if (!saved) return;
+        setHoverPreview(null);
+        if (saved.kind === 'event') {
+          onEventPinClick(saved.pin.eventId);
+          return;
+        }
+        onPointClick(
+          saved.venue,
+          new DOMRect(e.point.x - CLICK_ORIGIN_SIZE / 2, e.point.y - CLICK_ORIGIN_SIZE / 2, CLICK_ORIGIN_SIZE, CLICK_ORIGIN_SIZE)
+        );
+      });
+
       for (const layer of EVENT_POINT_LAYERS) {
         map.on('click', layer, (e) => {
           if (isMapInteractionSuspended()) return;
@@ -986,6 +1123,26 @@ export function MapView({
         });
       }
 
+      map.on('mousemove', SAVED_PIN_LAYER, (e) => {
+        if (!canHover || isMapInteractionSuspended()) return;
+        cancelClose();
+        const key = e.features?.[0]?.properties?.key as string | undefined;
+        if (!key || hoveredIdRef.current === `saved:${key}`) return;
+        hoveredIdRef.current = `saved:${key}`;
+        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+        const point = { x: e.point.x, y: e.point.y };
+        const anchor = point.y < TOP_FLIP_THRESHOLD ? 'below' : 'above';
+        hoverTimerRef.current = setTimeout(() => {
+          const saved = savedPinsByKeyRef.current.get(key);
+          if (!saved) return;
+          setHoverPreview(
+            saved.kind === 'venue'
+              ? { kind: 'venue', venue: saved.venue, point, anchor }
+              : { kind: 'event', pin: saved.pin, point, anchor }
+          );
+        }, HOVER_DELAY_MS);
+      });
+
       function handlePinMouseLeave() {
         hoveredIdRef.current = null;
         if (hoverTimerRef.current) {
@@ -999,11 +1156,11 @@ export function MapView({
         // with it instead of it vanishing the moment they leave the pin.
         scheduleClose();
       }
-      for (const layer of [...VENUE_POINT_LAYERS, ...EVENT_POINT_LAYERS]) {
+      for (const layer of [...VENUE_POINT_LAYERS, ...EVENT_POINT_LAYERS, SAVED_PIN_LAYER]) {
         map.on('mouseleave', layer, handlePinMouseLeave);
       }
 
-      for (const layer of ['clusters', ...VENUE_POINT_LAYERS, ...EVENT_POINT_LAYERS, 'route-line-alt']) {
+      for (const layer of ['clusters', ...VENUE_POINT_LAYERS, ...EVENT_POINT_LAYERS, SAVED_PIN_LAYER, 'route-line-alt']) {
         // Unguarded, these fight the draw tool's cursor: crossing a pin
         // mid-stroke would flip it to 'pointer' on enter and '' on leave,
         // stomping the paintbrush cursor set in handleStartDraw below.
@@ -1275,6 +1432,12 @@ export function MapView({
     const source = map.getSource(EVENT_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
     source?.setData(toEventFeatureCollection(eventPins));
   }, [eventPins]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    (map.getSource(SAVED_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(toSavedPinFeatureCollection(savedPins));
+  }, [savedPins, mapLoaded]);
 
   // The settled drawn area (session.drawn) ↔ the draw layer. Also what
   // redraws it after coming back to the page. Skipped while armed: the

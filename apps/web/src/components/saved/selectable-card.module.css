@@ -1,0 +1,76 @@
+.wrap {
+  position: relative;
+  border-radius: var(--radius-lg);
+}
+
+/* Hide the heart/flag corner buttons while picking — the check takes that
+   corner, and a stray un-save mid-pick would be surprising. */
+.selecting :global([data-tour='card']) > button {
+  visibility: hidden;
+}
+
+.cover {
+  position: absolute;
+  inset: -6px;
+  z-index: 3;
+  border: 2px dashed transparent;
+  border-radius: calc(var(--radius-lg) + 4px);
+  background: none;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease;
+}
+
+.cover:hover {
+  border-color: var(--color-border);
+}
+
+.cover:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+
+.cover:disabled {
+  cursor: not-allowed;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.selected .cover {
+  border-color: var(--color-trail-2);
+  background: var(--color-mint-soft);
+}
+
+.check {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(14, 17, 32, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-bg);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.selected .check {
+  border-color: var(--color-bg-sheet);
+  background: var(--color-trail-3);
+}
+
+/* Contrast exception: sits over a photo. */
+.check svg {
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover {
+    transition: none;
+  }
+}
