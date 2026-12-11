@@ -24,6 +24,7 @@ import { ReviewsSection } from '@/components/reviews/reviews-section';
 import { Pill } from '@/components/ui/pill';
 import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
+import { AddToRouteBar } from '@/components/detail/add-to-route-bar';
 
 import styles from './page.module.css';
 import railStyles from '@/components/ui/card-rail.module.css';
@@ -77,6 +78,18 @@ export default async function VenueDetailPage({ params }: PageProps) {
   const directionsUrl = buildDirectionsUrl(venue.address);
   const displayImageUrl = resolveDisplayImageUrl(venue, process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
 
+  const routeStop =
+    venue.latitude != null && venue.longitude != null
+      ? {
+          key: `venue:${venue.id}`,
+          label: venue.name,
+          sublabel: venue.neighborhood ?? venue.address ?? undefined,
+          lat: venue.latitude,
+          lng: venue.longitude,
+          venueId: venue.id,
+        }
+      : null;
+
   const rails = (
     <>
       {onViewEvents.length > 0 ? (
@@ -110,6 +123,7 @@ export default async function VenueDetailPage({ params }: PageProps) {
   if (!isPlace) {
     return (
       <main className={`container ${styles.page}`}>
+        <AddToRouteBar stop={routeStop} />
         <div className={styles.body}>
           <div className={styles.layout}>
             <div className={styles.main}>
@@ -145,6 +159,7 @@ export default async function VenueDetailPage({ params }: PageProps) {
 
   return (
     <main className={`container ${styles.page}`}>
+      <AddToRouteBar stop={routeStop} />
       <DetailHero
         imageUrl={displayImageUrl}
         accent={accent}

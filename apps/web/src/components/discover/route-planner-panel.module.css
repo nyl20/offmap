@@ -1,0 +1,542 @@
+/* Route planner (see route-planner-panel.tsx). Non-modal on purpose — the
+   map stays usable so pins can be tapped into the route while planning.
+
+   Desktop: a card docked top-left, right of the tool rail.
+   Phone (<900px): a bottom sheet in the Nearby sheet's style; while the stop
+   search has focus it becomes a full-height overlay pinned to the visible
+   viewport (.fullScreen) so the keyboard never covers the input.
+   Collapsed (either size): a one-line summary card under the filters. */
+
+.panel {
+  position: absolute;
+  z-index: 12;
+  top: 112px;
+  left: 64px;
+  width: 340px;
+  max-height: calc(100% - 128px);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+.panel[hidden],
+.summaryCard[hidden] {
+  display: none;
+}
+
+.header {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'title actions'
+    'summary actions';
+  align-items: center;
+  column-gap: 8px;
+  padding: 14px 12px 10px 16px;
+}
+
+.title {
+  grid-area: title;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.summaryLine {
+  grid-area: summary;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.headActions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.footer {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.footer > * {
+  padding-left: 10px;
+  padding-right: 10px;
+  white-space: nowrap;
+}
+
+/* 40px round icon buttons; 44px on touch screens. */
+.iconButton {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.iconButton:hover {
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text);
+}
+
+.iconButton:focus-visible,
+.pickButton:focus-visible,
+.textButton:focus-visible,
+.summaryText:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+
+.textButton {
+  align-self: flex-start;
+  min-height: 40px;
+  padding: 0 10px;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* --- stops -------------------------------------------------------------- */
+
+.stops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stop {
+  border-radius: var(--radius-md);
+}
+
+.stop:has(.stopMenu) {
+  background: var(--color-bg-elevated-2);
+}
+
+.stopRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding-left: 4px;
+}
+
+.badge {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* Same colors as the map's stop markers (map-view.tsx). */
+.badge_start {
+  background: var(--icon-fill, var(--color-mint));
+}
+
+.badge_end {
+  background: #f0a93e;
+}
+
+.badge_via {
+  background: #4a5878;
+}
+
+.stopText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.stopLabel,
+.stopSublabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stopLabel {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.stopSublabel {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+}
+
+.stopMenu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 8px 10px 38px;
+}
+
+.stopMenu button {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stopMenu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.stopMenu .danger {
+  color: var(--color-coral);
+}
+
+/* --- add a stop --------------------------------------------------------- */
+
+.addRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.addRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.pickButton {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated-2);
+  color: var(--icon-line, var(--color-text-tertiary));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pickButton:hover {
+  color: var(--color-text);
+}
+
+.hint,
+.notice,
+.error,
+.saved {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.hint {
+  color: var(--color-text-secondary);
+}
+
+.notice {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.error {
+  color: var(--color-coral);
+}
+
+.saved {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--color-text);
+}
+
+.saved a {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* The toggle is inline-flex by default; here it spans the panel with three
+   equal buttons. */
+.modeRow {
+  display: flex;
+}
+
+.modeToggle {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* --- save --------------------------------------------------------------- */
+
+.saveForm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.saveLabel {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}
+
+.saveInputRow {
+  display: flex;
+  gap: 8px;
+}
+
+.saveInput {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 14px;
+}
+
+/* --- collapsed summary card ------------------------------------------- */
+
+.summaryCard {
+  position: absolute;
+  z-index: 12;
+  top: 112px;
+  left: 64px;
+  width: 340px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 6px 12px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
+}
+
+.summaryIcon {
+  flex: none;
+  display: flex;
+  color: var(--icon-line, var(--color-text-secondary));
+}
+
+.summaryText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.summaryText strong,
+.summaryText span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summaryText strong {
+  font-size: 13.5px;
+}
+
+.summaryText span {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+/* --- "tap the map" banner ------------------------------------------------ */
+
+/* left/right + margin:auto rather than left:50% + translate, so on a phone
+   it can use the full width instead of being squeezed into the right half. */
+.pickBanner {
+  position: absolute;
+  z-index: 12;
+  top: 112px;
+  left: 64px;
+  right: 16px;
+  margin: 0 auto;
+  width: max-content;
+  max-width: calc(100% - 80px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-elevated);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+  animation: pick-banner-in 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.pickBanner svg {
+  flex: none;
+}
+
+@keyframes pick-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pickBannerCancel {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* --- phone ------------------------------------------------------------ */
+
+.grabBar {
+  display: none;
+}
+
+@media (max-width: 899px) {
+  .panel {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 58%;
+    border: none;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: var(--color-bg-sheet, var(--color-bg-elevated));
+    box-shadow: 0 -14px 30px rgba(0, 0, 0, 0.3);
+  }
+
+  .grabBar {
+    display: block;
+    flex: none;
+    width: 100%;
+    height: 22px;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+  }
+
+  .grabBar span {
+    display: block;
+    width: 40px;
+    height: 4px;
+    margin: 9px auto 0;
+    border-radius: var(--radius-pill);
+    background: var(--color-gold);
+  }
+
+  .header {
+    padding-top: 2px;
+  }
+
+  .footer {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Searching for a stop: take over the visible viewport (above the site
+     header) so the keyboard can't hide the field or its results. */
+  .panel.fullScreen {
+    position: fixed;
+    z-index: 70;
+    top: var(--vv-top, 0px);
+    bottom: auto;
+    height: var(--vv-height, 100dvh);
+    max-height: none;
+    border-radius: 0;
+  }
+
+  .fullScreen .header {
+    padding-top: 12px;
+  }
+
+  .summaryCard {
+    left: 64px;
+    right: 16px;
+    width: auto;
+  }
+
+  .iconButton {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pickBanner {
+    animation: none;
+  }
+}

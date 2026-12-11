@@ -33,6 +33,7 @@ import { GoingButton } from '@/components/ui/going-button';
 import { Pill } from '@/components/ui/pill';
 import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
+import { AddToRouteBar } from '@/components/detail/add-to-route-bar';
 
 import styles from './page.module.css';
 import railStyles from '@/components/ui/card-rail.module.css';
@@ -83,10 +84,22 @@ export default async function EventDetailPage({ params }: PageProps) {
     resolveDisplayImageUrl(row, supabaseUrl) ?? resolveDisplayImageUrl(row.venues, supabaseUrl);
 
   const cityRegion = [event.venue.city, event.venue.region].filter(Boolean).join(', ');
+  const routeStop =
+    event.venue.latitude != null && event.venue.longitude != null
+      ? {
+          key: `event:${event.id}`,
+          label: event.title,
+          sublabel: event.venue.name,
+          lat: event.venue.latitude,
+          lng: event.venue.longitude,
+          eventId: event.id,
+        }
+      : null;
   const crumbs = [cityRegion, event.venue.neighborhood, event.venue.name].filter(Boolean) as string[];
 
   return (
     <main className={`container ${styles.page}`}>
+      <AddToRouteBar stop={routeStop} />
       {crumbs.length > 0 ? (
         <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
           {crumbs.map((crumb, i) => (

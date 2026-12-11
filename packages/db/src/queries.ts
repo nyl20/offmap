@@ -28,6 +28,8 @@ import type {
   PhotoCommentWithAuthorRow,
   PhotoRow,
   PhotoWithUploaderRow,
+  SavedRouteInput,
+  SavedRouteRow,
   ProfileRow,
   ReviewRow,
   VenueRow,
@@ -594,6 +596,49 @@ export async function saveVenue(supabase: SupabaseClient, userId: string, venueI
 export async function unsaveVenue(supabase: SupabaseClient, userId: string, venueId: number): Promise<void> {
   const { error } = await supabase.from('saved_venues').delete().eq('user_id', userId).eq('venue_id', venueId);
   if (error) throw new Error(`unsaveVenue failed: ${error.message}`);
+}
+
+// ====================================================== saved_routes ====
+// Multi-stop routes from the Discover map's route planner. RLS scopes every
+// query to the signed-in user, and user_id defaults to auth.uid() on insert.
+
+const SAVED_ROUTE_SELECT = 'id, user_id, name, mode, stops, distance_meters, duration_seconds, created_at, updated_at';
+
+export async function getSavedRoutes(supabase: SupabaseClient): Promise<SavedRouteRow[]> {
+  const { data, error } = await supabase
+    .from('saved_routes')
+    .select(SAVED_ROUTE_SELECT)
+    .order('updated_at', { ascending: false });
+  if (error) throw new Error(`getSavedRoutes failed: ${error.message}`);
+  return (data ?? []) as SavedRouteRow[];
+}
+
+export async function getSavedRoute(supabase: SupabaseClient, id: string): Promise<SavedRouteRow | null> {
+  const { data, error } = await supabase.from('saved_routes').select(SAVED_ROUTE_SELECT).eq('id', id).maybeSingle();
+  if (error) throw new Error(`getSavedRoute failed: ${error.message}`);
+  return (data as SavedRouteRow | null) ?? null;
+}
+
+export async function saveRoute(supabase: SupabaseClient, route: SavedRouteInput): Promise<SavedRouteRow> {
+  const { data, error } = await supabase.from('saved_routes').insert(route).select(SAVED_ROUTE_SELECT).single();
+  if (error) throw new Error(`saveRoute failed: ${error.message}`);
+  return data as SavedRouteRow;
+}
+
+export async function updateSavedRoute(supabase: SupabaseClient, id: string, route: SavedRouteInput): Promise<SavedRouteRow> {
+  const { data, error } = await supabase
+    .from('saved_routes')
+    .update(route)
+    .eq('id', id)
+    .select(SAVED_ROUTE_SELECT)
+    .single();
+  if (error) throw new Error(`updateSavedRoute failed: ${error.message}`);
+  return data as SavedRouteRow;
+}
+
+export async function deleteSavedRoute(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from('saved_routes').delete().eq('id', id);
+  if (error) throw new Error(`deleteSavedRoute failed: ${error.message}`);
 }
 
 // ================================================= blocked content ====

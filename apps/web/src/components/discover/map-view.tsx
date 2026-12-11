@@ -13,11 +13,24 @@ import { useMarketConfig } from '@/lib/market-context';
 import { adaptMapToPageZoom } from '@/lib/mapbox-page-zoom';
 import { getPageZoom } from '@/lib/page-zoom';
 import type { DirectionsRoute } from '@/lib/directions';
-import { reverseGeocode, type GeocodeSuggestion } from '@/lib/geocoding';
+import { reverseGeocode } from '@/lib/geocoding';
+import {
+  addRouteStop,
+  clearRoutePlan,
+  dropOtherMarketTools,
+  getDiscoverSession,
+  selectedRoute,
+  setDrawnArea,
+  setViewport,
+  startRoutePlan,
+  updateRoutePlan,
+  useDiscoverSession,
+  type RouteStop,
+} from '@/lib/discover-session';
 import { MapToolRail } from './map-tool-rail';
 import { EventPreviewCard, type EventPinPreview } from './event-preview-card';
 import { PointPreviewCard } from './point-preview-card';
-import { RoutePlannerPopup, type PickTarget } from './route-planner-popup';
+import { RoutePlannerPanel } from './route-planner-panel';
 import styles from './map-view.module.css';
 
 const SOURCE_ID = 'venues';
@@ -30,6 +43,10 @@ const ROUTE_ENDPOINTS_SOURCE_ID = 'route-endpoints';
 // Static in both themes — globals.css never overrides --color-gold for
 // light mode either, so there's no theme-driven variant to track here.
 const ENDPOINT_END_COLOR = '#f0a93e';
+// Numbered stops between the start and the destination.
+const ENDPOINT_VIA_COLOR = '#4a5878';
+
+const EMPTY_COLLECTION: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 // Minimum points captured on release for a stroke to count as a real shape
 // rather than an accidental click/tiny jitter.
@@ -46,8 +63,6 @@ const PAINTBRUSH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
     `<path d='M232,32a8,8,0,0,0-8-8c-44.08,0-89.31,49.71-114.43,82.63A60,60,0,0,0,32,164c0,30.88-19.54,44.73-20.47,45.37A8,8,0,0,0,16,224H92a60,60,0,0,0,57.37-77.57C182.3,121.31,232,76.08,232,32ZM124.42,113.55q5.14-6.66,10.09-12.55A76.23,76.23,0,0,1,155,121.49q-5.9,4.94-12.55,10.09A60.54,60.54,0,0,0,124.42,113.55Zm42.7-2.68a92.57,92.57,0,0,0-22-22c31.78-34.53,55.75-45,69.9-47.91C212.17,55.12,201.65,79.09,167.12,110.87Z' fill='none' stroke='#25150A' stroke-width='10' stroke-linejoin='round' stroke-linecap='round'/>` +
     `</svg>`
 )}") 3 23, crosshair`;
-
-type DrawMode = 'idle' | 'drawing' | 'active';
 
 // How long a mouse has to dwell on a dot before the preview card appears —
 // long enough that a mouse just passing over a point on its way elsewhere
@@ -280,28 +295,25 @@ function buildRouteFeatureCollection(routes: DirectionsRoute[], selectedId: stri
   };
 }
 
-type EndpointProperties = { role: 'start' | 'end'; label: string };
+type EndpointProperties = { role: 'start' | 'end' | 'via'; label: string };
 
-function toEndpointsFeatureCollection(endpoints: {
-  start: GeocodeSuggestion | null;
-  end: GeocodeSuggestion | null;
-}): FeatureCollection<Point, EndpointProperties> {
-  const features: FeatureCollection<Point, EndpointProperties>['features'] = [];
-  if (endpoints.start) {
-    features.push({
-      type: 'Feature',
-      properties: { role: 'start', label: 'A' },
-      geometry: { type: 'Point', coordinates: [endpoints.start.lng, endpoints.start.lat] },
-    });
-  }
-  if (endpoints.end) {
-    features.push({
-      type: 'Feature',
-      properties: { role: 'end', label: 'B' },
-      geometry: { type: 'Point', coordinates: [endpoints.end.lng, endpoints.end.lat] },
-    });
-  }
-  return { type: 'FeatureCollection', features };
+// Start "A", destination "B", and the stops in between numbered 1, 2, …
+function toStopsFeatureCollection(stops: RouteStop[]): FeatureCollection<Point, EndpointProperties> {
+  return {
+    type: 'FeatureCollection',
+    features: stops.map((stop, i) => {
+      const role = i === 0 ? 'start' : i === stops.length - 1 ? 'end' : 'via';
+      return {
+        type: 'Feature',
+        properties: { role, label: role === 'start' ? 'A' : role === 'end' ? 'B' : String(i) },
+        geometry: { type: 'Point', coordinates: [stop.lng, stop.lat] },
+      };
+    }),
+  };
+}
+
+function endpointColorExpression(pinColor: string): mapboxgl.ExpressionSpecification {
+  return ['match', ['get', 'role'], 'start', pinColor, 'end', ENDPOINT_END_COLOR, ENDPOINT_VIA_COLOR];
 }
 
 /** Which spatial tool is currently narrowing the map's pins — a hand-drawn
@@ -334,12 +346,6 @@ type MapViewProps = {
   onPointClick: (venue: VenueRow, originRect: DOMRect) => void;
   /** An event pin was clicked and should navigate straight to that event. */
   onEventPinClick: (eventId: number) => void;
-  /** Fired whenever the active spatial tool (draw or route) changes what it's
-   * narrowing the map to, and with `null` when cleared. Only one of the two
-   * rail tools is ever active at a time — activating either one clears the
-   * other, fully self-contained in here (button icons, cursor, popup, and
-   * all the map-layer/mouse-event wiring). */
-  onSpatialFilterChange: (filter: SpatialFilter | null) => void;
 };
 
 export function MapView({
@@ -351,7 +357,6 @@ export function MapView({
   onViewportVenuesChange,
   onPointClick,
   onEventPinClick,
-  onSpatialFilterChange,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
@@ -376,12 +381,21 @@ export function MapView({
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
 
-  // drawModeRef is the source of truth read inside the mount-once effect's
-  // closures (its deps array is `[]`, so React state captured there would go
-  // stale — same reasoning as venuesRef/hoveredIdRef above). drawMode (state)
-  // exists purely to drive the button's rendered icon/aria-label.
-  const drawModeRef = useRef<DrawMode>('idle');
-  const [drawMode, setDrawModeState] = useState<DrawMode>('idle');
+  // The drawn area and the route being planned live in the discover session
+  // store (lib/discover-session.ts), not in this component, so they survive
+  // this page unmounting when a pin opens its detail page. Only gesture
+  // state that means nothing after leaving stays local.
+  const session = useDiscoverSession();
+  const route = session.route;
+  const drawn = session.drawn;
+  const [mapLoaded, setMapLoaded] = useState(false);
+
+  // Draw tool armed (waiting for, or in the middle of, a stroke).
+  // drawArmedRef is what the mount-once effect's closures read (its deps
+  // array is `[]`, so captured state would go stale — same reasoning as
+  // venuesRef/hoveredIdRef above); drawArmed (state) drives rendering.
+  const drawArmedRef = useRef(false);
+  const [drawArmed, setDrawArmedState] = useState(false);
   const drawPathRef = useRef<{ lng: number; lat: number }[]>([]);
   const drawRafRef = useRef<number | null>(null);
   // The button (render scope) triggers these; they're bound to the mount-once
@@ -389,49 +403,25 @@ export function MapView({
   const startDrawRef = useRef<() => void>(() => {});
   const resetDrawRef = useRef<() => void>(() => {});
 
-  // Route tool state. Unlike the draw tool, submitting the route popup and
-  // reselecting an alternate route don't need raw mousedown/mousemove
-  // wiring — both just set data on a GeoJSON source — so this reads
-  // mapRef.current directly from render scope instead of needing its own
-  // startXRef-style indirection into the mount-once effect.
-  const [routePopupOpen, setRoutePopupOpen] = useState(false);
-  const [routeActive, setRouteActive] = useState(false);
-  const routeStateRef = useRef<{ routes: DirectionsRoute[]; selectedId: string } | null>(null);
+  // "Tap the map to add a stop" for the route planner. Same ref/state split.
+  const pickingRef = useRef(false);
+  const [picking, setPickingState] = useState(false);
 
-  // "Pick a point on the map" for the route popup's start/end fields.
-  // pickTargetRef is read inside the mount-once effect's click handler
-  // (same staleness reasoning as drawModeRef); pickTarget (state) exists to
-  // drive the cursor and the popup's own step-aside-into-a-banner render.
-  const pickTargetRef = useRef<PickTarget>(null);
-  const [pickTarget, setPickTargetState] = useState<PickTarget>(null);
-  // The route popup's current start/end selections, mirrored up here (via
-  // its onEndpointsChange prop) purely so the "A"/"B" markers can be kept
-  // in sync in real time — the popup itself remains the form's source of
-  // truth for submission.
-  const [endpoints, setEndpoints] = useState<{ start: GeocodeSuggestion | null; end: GeocodeSuggestion | null }>({
-    start: null,
-    end: null,
-  });
-  // A resolved map-click result waiting to be applied to whichever field it
-  // targets — handed to the popup as a prop; cleared whenever a fresh popup
-  // is opened so a stale pick never silently reapplies on remount.
-  const [pickedResult, setPickedResult] = useState<{ role: 'start' | 'end'; point: GeocodeSuggestion } | null>(null);
-
-  function setDrawMode(next: DrawMode) {
-    drawModeRef.current = next;
-    setDrawModeState(next);
+  function setDrawArmed(next: boolean) {
+    drawArmedRef.current = next;
+    setDrawArmedState(next);
   }
 
-  function setPickTarget(next: PickTarget) {
-    pickTargetRef.current = next;
-    setPickTargetState(next);
+  function setPicking(next: boolean) {
+    pickingRef.current = next;
+    setPickingState(next);
   }
 
-  // Both the draw tool and the point-picker suspend the map's normal click
-  // interactions (pin/cluster navigation, hover previews) while active, so
-  // every one of those handlers shares this one check.
+  // Both the armed draw tool and the point-picker suspend the map's normal
+  // click interactions (pin/cluster navigation, hover previews), so every
+  // one of those handlers shares this one check.
   function isMapInteractionSuspended() {
-    return drawModeRef.current === 'drawing' || pickTargetRef.current !== null;
+    return drawArmedRef.current || pickingRef.current;
   }
 
   function scheduleClose() {
@@ -451,14 +441,28 @@ export function MapView({
     venuesByIdRef.current = new Map(venues.map((v) => [v.id, v]));
   }, [venues]);
 
-  // Re-centers on every market switch (not just mount) — matches the admin
-  // review tool's map.jumpTo() on its own market dropdown. The map is never
-  // bounded (no maxBounds anywhere in this file) — a user can still freely
-  // pan away from this point afterward; only the initial jump is driven by
-  // the switcher.
+  // Re-centers on every market switch (not on mount — the init effect
+  // already opened at the right place) — matches the admin review tool's
+  // map.jumpTo() on its own market dropdown. Goes back to wherever the user
+  // last left that city's map this session, else the city's default view.
+  // The map is never bounded (no maxBounds anywhere in this file) — a user
+  // can still freely pan away afterward.
+  //
+  // Skipping unchanged markets matters on a reload: MarketProvider starts at
+  // the default city and settles on the stored one a moment after mount, and
+  // only that real change should move the camera.
+  const lastMarketRef = useRef(marketConfig.slug);
   useEffect(() => {
     marketConfigRef.current = marketConfig;
-    mapRef.current?.jumpTo({ center: marketConfig.mapCenter, zoom: marketConfig.mapZoom });
+    if (lastMarketRef.current === marketConfig.slug) return;
+    lastMarketRef.current = marketConfig.slug;
+    dropOtherMarketTools(marketConfig.slug);
+    const saved = getDiscoverSession().viewports[marketConfig.slug];
+    mapRef.current?.jumpTo(
+      saved
+        ? { center: saved.center, zoom: saved.zoom, bearing: saved.bearing, pitch: saved.pitch }
+        : { center: marketConfig.mapCenter, zoom: marketConfig.mapZoom, bearing: 0, pitch: 0 }
+    );
   }, [marketConfig]);
 
   useEffect(() => {
@@ -493,6 +497,9 @@ export function MapView({
     // mapboxgl.Map() throws synchronously if WebGL can't be initialized
     // (disabled, unsupported browser/hardware) — degrade to a message
     // instead of taking the whole page down with an unhandled exception.
+    // Coming back to Discover (swipe back from a pin, or the header link)
+    // reopens the camera exactly where it was left for this city.
+    const savedView = getDiscoverSession().viewports[marketConfigRef.current.slug];
     let map: mapboxgl.Map;
     try {
       map = new mapboxgl.Map({
@@ -500,8 +507,10 @@ export function MapView({
         // Light streets style (route shields, transit/POI icons, labeled
         // neighborhoods) — matches the reference mockup, not a dark map.
         style: 'mapbox://styles/mapbox/streets-v12',
-        center: marketConfigRef.current.mapCenter,
-        zoom: marketConfigRef.current.mapZoom,
+        center: savedView?.center ?? marketConfigRef.current.mapCenter,
+        zoom: savedView?.zoom ?? marketConfigRef.current.mapZoom,
+        bearing: savedView?.bearing ?? 0,
+        pitch: savedView?.pitch ?? 0,
       });
     } catch (err) {
       console.error('Mapbox failed to initialize', err);
@@ -524,7 +533,12 @@ export function MapView({
     // bottom-left is the only corner clear of both the panel and the top
     // filters overlay; Mapbox already stacks its own attribution control
     // there without conflict.
-    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'bottom-left');
+    //
+    // Phones are the exception: there the Nearby panel is a bottom sheet that
+    // covers bottom-left, so the buttons go top-right, under the filters
+    // (map-view.module.css pushes that corner down below them).
+    const phoneLayout = window.matchMedia('(max-width: 899px)').matches;
+    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), phoneLayout ? 'top-right' : 'bottom-left');
     adaptMapToPageZoom(map);
 
     // The Nearby panel (right side on desktop, bottom sheet on mobile) and
@@ -565,10 +579,17 @@ export function MapView({
         left: Math.round(pad.left / zoom),
       });
     }
-    updatePadding();
     const paddingObserver = new ResizeObserver(() => updatePadding());
-    paddingObserver.observe(container);
-    for (const el of document.querySelectorAll('[data-map-obstruction]')) paddingObserver.observe(el);
+    // Overlays that come and go (the route planner sheet) announce it, so
+    // newly added ones get observed too.
+    function observeObstructions() {
+      paddingObserver.disconnect();
+      paddingObserver.observe(container);
+      for (const el of document.querySelectorAll('[data-map-obstruction]')) paddingObserver.observe(el);
+      updatePadding();
+    }
+    observeObstructions();
+    window.addEventListener('offmap:map-obstruction-change', observeObstructions);
 
     // A pan/zoom in flight means the card's frozen pixel position is about
     // to go stale — closing it here is the technical stand-in for "the user
@@ -579,6 +600,12 @@ export function MapView({
     map.on('moveend', () => {
       const c = map.getCenter();
       onMoveEnd({ lat: c.lat, lng: c.lng });
+      setViewport(marketConfigRef.current.slug, {
+        center: [c.lng, c.lat],
+        zoom: map.getZoom(),
+        bearing: map.getBearing(),
+        pitch: map.getPitch(),
+      });
 
       if (!loadedRef.current) return;
       const clustersOnScreen = map.queryRenderedFeatures({ layers: ['clusters'] });
@@ -755,7 +782,7 @@ export function MapView({
       // zero features, one LineString (mid-stroke), or one Polygon (settled)
       // — never both — so the two geometry-type filters below never fight
       // over what to show.
-      map.addSource(DRAW_SOURCE_ID, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource(DRAW_SOURCE_ID, { type: 'geojson', data: EMPTY_COLLECTION });
       map.addLayer({
         id: 'draw-stroke-line',
         type: 'line',
@@ -783,7 +810,7 @@ export function MapView({
       // Route planner's primary + alternate lines. Both inserted with an
       // explicit beforeId so routes always paint beneath venue/event pins —
       // pins stay legible where they cross a route line.
-      map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: EMPTY_COLLECTION });
       map.addLayer(
         {
           id: 'route-line-alt',
@@ -815,25 +842,20 @@ export function MapView({
       map.on('click', 'route-line-alt', (e) => {
         if (isMapInteractionSuspended()) return;
         const routeId = e.features?.[0]?.properties?.routeId as string | undefined;
-        const state = routeStateRef.current;
-        if (!routeId || !state || state.selectedId === routeId) return;
-        state.selectedId = routeId;
-        const source = map.getSource(ROUTE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-        source?.setData(buildRouteFeatureCollection(state.routes, routeId));
-        const selected = state.routes.find((r) => r.id === routeId);
-        if (selected) onSpatialFilterChange({ kind: 'route', path: selected.coordinates });
+        if (!routeId) return;
+        updateRoutePlan((plan) => (plan.selectedRouteId === routeId ? plan : { ...plan, selectedRouteId: routeId }));
       });
 
-      // Route endpoint "A"/"B" markers. No beforeId — appended last, so
-      // they paint above venue/event pins and route lines, always legible
-      // regardless of pin density underneath.
-      map.addSource(ROUTE_ENDPOINTS_SOURCE_ID, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      // Route stop markers ("A", 1, 2, …, "B"). No beforeId — appended
+      // last, so they paint above venue/event pins and route lines, always
+      // legible regardless of pin density underneath.
+      map.addSource(ROUTE_ENDPOINTS_SOURCE_ID, { type: 'geojson', data: EMPTY_COLLECTION });
       map.addLayer({
         id: 'route-endpoint-circle',
         type: 'circle',
         source: ROUTE_ENDPOINTS_SOURCE_ID,
         paint: {
-          'circle-color': ['match', ['get', 'role'], 'start', mapColors.pinColor, ENDPOINT_END_COLOR],
+          'circle-color': endpointColorExpression(mapColors.pinColor),
           'circle-radius': 11,
           'circle-stroke-width': 2,
           'circle-stroke-color': '#ffffff',
@@ -855,22 +877,16 @@ export function MapView({
       // Resolves a "pick on map" click to a label via reverse geocoding,
       // falling back to a plain coordinate label if Mapbox has nothing at
       // that exact spot (open water, etc.) rather than failing the pick.
-      async function resolveMapPick(role: 'start' | 'end', point: { lat: number; lng: number }) {
-        let resolved: GeocodeSuggestion | null = null;
+      async function resolveMapPick(point: { lat: number; lng: number }) {
+        const market = marketConfigRef.current.slug;
+        let label = `Dropped pin (${point.lat.toFixed(4)}, ${point.lng.toFixed(4)})`;
         try {
-          resolved = await reverseGeocode(point);
+          const resolved = await reverseGeocode(point);
+          if (resolved) label = resolved.label;
         } catch (err) {
           console.error('reverseGeocode failed', err);
         }
-        setPickedResult({
-          role,
-          point: resolved ?? {
-            id: `pin-${role}-${Date.now()}`,
-            label: `Dropped pin (${point.lat.toFixed(4)}, ${point.lng.toFixed(4)})`,
-            lat: point.lat,
-            lng: point.lng,
-          },
-        });
+        addRouteStop({ key: `pin:${point.lng.toFixed(5)},${point.lat.toFixed(5)}`, label, lat: point.lat, lng: point.lng }, market);
       }
 
       // The generic (not layer-scoped) click handler for "pick a point on
@@ -879,10 +895,9 @@ export function MapView({
       // existing venue pin or cluster (those handlers no-op during a pick
       // via isMapInteractionSuspended, same as they already do mid-draw).
       map.on('click', (e) => {
-        const target = pickTargetRef.current;
-        if (!target) return;
-        setPickTarget(null);
-        resolveMapPick(target, { lat: e.lngLat.lat, lng: e.lngLat.lng });
+        if (!pickingRef.current) return;
+        setPicking(false);
+        resolveMapPick({ lat: e.lngLat.lat, lng: e.lngLat.lng });
       });
 
       map.on('click', 'clusters', (e) => {
@@ -1003,19 +1018,28 @@ export function MapView({
       }
 
       loadedRef.current = true;
+      setMapLoaded(true);
     });
 
     // --- Freehand draw tool -------------------------------------------
     // Bound to this specific `map` instance, exposed to the button in
     // render scope via startDrawRef/resetDrawRef (this effect only runs
     // once, so those refs get set exactly once, here).
+    //
+    // Gestures while armed: one finger (or a mouse drag) draws, two fingers
+    // still pinch/pan the map. dragPan is deliberately left ENABLED — Mapbox
+    // derives the canvas's CSS touch-action from it, and disabling it handed
+    // one-finger drags to the browser, which scrolled / pull-to-refreshed
+    // the page mid-stroke on phones. Instead each drawing gesture's own
+    // mousedown/touchstart is preventDefault()ed on the map event, which
+    // stops Mapbox's pan/zoom handlers for that gesture only.
 
     function getDrawSource() {
       return map.getSource(DRAW_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
     }
 
     function clearDrawLayer() {
-      getDrawSource()?.setData({ type: 'FeatureCollection', features: [] });
+      getDrawSource()?.setData(EMPTY_COLLECTION);
     }
 
     function redrawStroke() {
@@ -1032,6 +1056,11 @@ export function MapView({
       });
     }
 
+    // Which input is mid-stroke: the drawing finger's touch identifier, or
+    // the mouse. Both null = armed but not drawing right now.
+    let strokeTouchId: number | null = null;
+    let mouseStrokeActive = false;
+
     function handleDrawMouseMove(e: mapboxgl.MapMouseEvent | mapboxgl.MapTouchEvent) {
       drawPathRef.current.push({ lng: e.lngLat.lng, lat: e.lngLat.lat });
       // Raw mousemove can fire well above 60/s during a fast drag —
@@ -1041,61 +1070,64 @@ export function MapView({
       }
     }
 
+    // Mapbox registers its own touch listeners as passive, so nothing it
+    // calls can stop the browser scrolling the page; this native,
+    // non-passive one can. Only blocks while a finger is actually drawing.
+    function blockNativeTouchMove(ev: TouchEvent) {
+      if (strokeTouchId != null && ev.cancelable) ev.preventDefault();
+    }
+
     function teardownStrokeListeners() {
       map.off('mousemove', handleDrawMouseMove);
       map.off('mouseup', handleDrawMouseUp);
       window.removeEventListener('mouseup', handleWindowMouseUp);
       map.off('touchmove', handleDrawTouchMove);
-      map.off('touchend', handleDrawMouseUp);
+      map.off('touchend', handleDrawTouchEnd);
       map.off('touchcancel', handleDrawTouchCancel);
+      strokeTouchId = null;
+      mouseStrokeActive = false;
       if (drawRafRef.current != null) {
         cancelAnimationFrame(drawRafRef.current);
         drawRafRef.current = null;
       }
-      map.dragPan.enable();
     }
 
-    function cancelStrokeToIdle() {
+    // Throws away a half-drawn stroke but stays armed for another try.
+    function discardStroke() {
       teardownStrokeListeners();
       drawPathRef.current = [];
       clearDrawLayer();
+    }
+
+    function disarm() {
+      teardownStrokeListeners();
+      drawPathRef.current = [];
       map.getCanvas().style.cursor = '';
       document.removeEventListener('keydown', handleDrawEscape);
       map.off('mousedown', handleDrawMouseDown);
       map.off('touchstart', handleDrawTouchStart);
-      setDrawMode('idle');
+      container.removeEventListener('touchmove', blockNativeTouchMove);
+      setDrawArmed(false);
     }
 
     function finishStroke() {
       // Guards against Mapbox's own 'mouseup' and the window fallback both
       // firing for the same release (the canvas event bubbles to window
       // too) — without this, a release over the map would run this twice.
-      if (drawModeRef.current !== 'drawing') return;
-      teardownStrokeListeners();
+      if (!mouseStrokeActive && strokeTouchId == null) return;
       const path = drawPathRef.current;
       if (path.length < MIN_DRAW_POINTS) {
-        cancelStrokeToIdle();
+        // A tap or a tiny jitter, not a shape — keep the tool armed rather
+        // than kicking the user out of it.
+        discardStroke();
         return;
       }
       // Auto-close the shape, connecting the release point back to the
-      // start — a lasso stroke, not an open line.
+      // start — a lasso stroke, not an open line. The settled polygon is
+      // drawn by the render-scope effect that watches session.drawn.
       const closedRing = [...path, path[0]];
-      getDrawSource()?.setData({
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'Polygon', coordinates: [closedRing.map((p) => [p.lng, p.lat])] },
-          },
-        ],
-      });
-      map.getCanvas().style.cursor = '';
-      document.removeEventListener('keydown', handleDrawEscape);
-      map.off('mousedown', handleDrawMouseDown);
-      map.off('touchstart', handleDrawTouchStart);
-      setDrawMode('active');
-      onSpatialFilterChange({ kind: 'polygon', ring: closedRing });
+      disarm();
+      setDrawnArea({ market: marketConfigRef.current.slug, ring: closedRing });
     }
 
     function handleDrawMouseUp() {
@@ -1110,73 +1142,75 @@ export function MapView({
     }
 
     function handleDrawMouseDown(e: mapboxgl.MapMouseEvent) {
-      e.originalEvent.preventDefault();
+      if (e.originalEvent.button !== 0) return;
+      e.preventDefault(); // this drag draws; Mapbox skips its pan for it
+      e.originalEvent.preventDefault(); // no text selection while dragging
+      mouseStrokeActive = true;
       drawPathRef.current = [{ lng: e.lngLat.lng, lat: e.lngLat.lat }];
       map.on('mousemove', handleDrawMouseMove);
       map.on('mouseup', handleDrawMouseUp);
       window.addEventListener('mouseup', handleWindowMouseUp, { once: true });
     }
 
-    // Touch: phones never send the mouse events above for a finger drag
-    // (and a single-finger drag would otherwise pan the map), so strokes
-    // need their own touch listeners. Touch events stay targeted at the
-    // canvas even when the finger slides off it, so no window fallback is
-    // needed. Multi-finger touches are left alone (pinch-zoom still works
-    // while the tool is armed).
     function handleDrawTouchStart(e: mapboxgl.MapTouchEvent) {
-      if (e.points.length !== 1) return;
-      e.preventDefault(); // stops Mapbox's own touch handling
-      e.originalEvent.preventDefault(); // and the browser's emulated mouse events
+      if (e.originalEvent.touches.length !== 1) {
+        // A second finger landed: the user is moving the map, not drawing.
+        // Drop the partial stroke and let Mapbox's pinch/pan take over.
+        if (strokeTouchId != null) discardStroke();
+        return;
+      }
+      e.preventDefault(); // this finger draws; Mapbox skips pan/zoom for it
+      strokeTouchId = e.originalEvent.changedTouches[0]?.identifier ?? 0;
       drawPathRef.current = [{ lng: e.lngLat.lng, lat: e.lngLat.lat }];
       map.on('touchmove', handleDrawTouchMove);
-      map.on('touchend', handleDrawMouseUp);
+      map.on('touchend', handleDrawTouchEnd);
       map.on('touchcancel', handleDrawTouchCancel);
     }
 
     function handleDrawTouchMove(e: mapboxgl.MapTouchEvent) {
-      if (e.points.length !== 1) return;
-      e.preventDefault();
+      if (strokeTouchId == null || e.originalEvent.touches.length !== 1) return;
       handleDrawMouseMove(e);
+    }
+
+    function handleDrawTouchEnd(e: mapboxgl.MapTouchEvent) {
+      if (strokeTouchId == null) return;
+      // Only the drawing finger lifting ends the stroke.
+      const ended = Array.from(e.originalEvent.changedTouches).some((t) => t.identifier === strokeTouchId);
+      if (ended) finishStroke();
     }
 
     function handleDrawTouchCancel() {
       // The OS took the touch away (e.g. a system gesture) — drop the
       // half-drawn stroke but stay armed so the user can try again.
-      teardownStrokeListeners();
-      map.dragPan.disable();
-      drawPathRef.current = [];
-      clearDrawLayer();
+      discardStroke();
     }
 
     function handleDrawEscape(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || drawModeRef.current !== 'drawing') return;
-      cancelStrokeToIdle();
+      if (e.key !== 'Escape' || !drawArmedRef.current) return;
+      discardStroke();
+      disarm();
     }
 
     function handleStartDraw() {
-      if (drawModeRef.current !== 'idle') return;
+      if (drawArmedRef.current) return;
       setHoverPreview(null);
-      // Must stay disabled for the whole armed period, not just mid-stroke
-      // — otherwise the very first mousedown races a native map pan.
-      map.dragPan.disable();
       map.getCanvas().style.cursor = PAINTBRUSH_CURSOR;
       map.on('mousedown', handleDrawMouseDown);
       map.on('touchstart', handleDrawTouchStart);
+      container.addEventListener('touchmove', blockNativeTouchMove, { passive: false });
       document.addEventListener('keydown', handleDrawEscape);
       drawPathRef.current = [];
-      setDrawMode('drawing');
+      clearDrawLayer();
+      setDrawArmed(true);
     }
 
     function handleResetDraw() {
-      if (drawModeRef.current === 'drawing') teardownStrokeListeners();
-      drawPathRef.current = [];
+      if (drawArmedRef.current) {
+        discardStroke();
+        disarm();
+      }
       clearDrawLayer();
-      map.getCanvas().style.cursor = '';
-      document.removeEventListener('keydown', handleDrawEscape);
-      map.off('mousedown', handleDrawMouseDown);
-      map.off('touchstart', handleDrawTouchStart);
-      setDrawMode('idle');
-      onSpatialFilterChange(null);
+      setDrawnArea(null);
     }
 
     startDrawRef.current = handleStartDraw;
@@ -1203,13 +1237,7 @@ export function MapView({
       map.setPaintProperty('draw-polygon-outline', 'line-color', colors.drawColor);
       map.setPaintProperty('route-line-primary', 'line-color', colors.pinColor);
       map.setPaintProperty('route-line-alt', 'line-color', colors.pinColor);
-      map.setPaintProperty('route-endpoint-circle', 'circle-color', [
-        'match',
-        ['get', 'role'],
-        'start',
-        colors.pinColor,
-        ENDPOINT_END_COLOR,
-      ]);
+      map.setPaintProperty('route-endpoint-circle', 'circle-color', endpointColorExpression(colors.pinColor));
     });
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
@@ -1217,12 +1245,14 @@ export function MapView({
       loadedRef.current = false;
       themeObserver.disconnect();
       paddingObserver.disconnect();
+      window.removeEventListener('offmap:map-obstruction-change', observeObstructions);
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
       // map.remove() tears down the map's own listeners, but these
       // document/window-level ones would otherwise outlive it.
       document.removeEventListener('keydown', handleDrawEscape);
       window.removeEventListener('mouseup', handleWindowMouseUp);
+      container.removeEventListener('touchmove', blockNativeTouchMove);
       if (drawRafRef.current != null) cancelAnimationFrame(drawRafRef.current);
       startDrawRef.current = () => {};
       resetDrawRef.current = () => {};
@@ -1246,92 +1276,122 @@ export function MapView({
     source?.setData(toEventFeatureCollection(eventPins));
   }, [eventPins]);
 
-  // Keeps the "A"/"B" endpoint markers in sync with whatever the route
-  // popup currently holds — set via its onEndpointsChange prop, so a marker
-  // appears the instant either field resolves, by typing or by map-pick,
-  // not only once a route is actually found.
+  // The settled drawn area (session.drawn) ↔ the draw layer. Also what
+  // redraws it after coming back to the page. Skipped while armed: the
+  // layer is showing the live stroke then.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !loadedRef.current) return;
-    const source = map.getSource(ROUTE_ENDPOINTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-    source?.setData(toEndpointsFeatureCollection(endpoints));
-  }, [endpoints]);
+    if (!map || !mapLoaded || drawArmedRef.current) return;
+    const source = map.getSource(DRAW_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+    source?.setData(
+      drawn
+        ? {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'Polygon', coordinates: [drawn.ring.map((p) => [p.lng, p.lat])] },
+              },
+            ],
+          }
+        : EMPTY_COLLECTION
+    );
+  }, [drawn, mapLoaded]);
 
-  // Crosshair cursor while a map click is armed to resolve a pick — doesn't
+  // While the draw tool is armed on a phone, the page itself must not move:
+  // no scroll, no rubber-banding, no pull-to-refresh under the finger.
+  useEffect(() => {
+    if (!drawArmed) return;
+    const { body, documentElement } = document;
+    const prev = { overflow: body.style.overflow, overscroll: documentElement.style.overscrollBehavior };
+    body.style.overflow = 'hidden';
+    documentElement.style.overscrollBehavior = 'none';
+    return () => {
+      body.style.overflow = prev.overflow;
+      documentElement.style.overscrollBehavior = prev.overscroll;
+    };
+  }, [drawArmed]);
+
+  // Route lines: the chosen route bold, alternates faded (tap one to switch).
+  const routeLines = route && route.stops.length >= 2 ? route.routes : null;
+  const chosenRouteId = selectedRoute(route)?.id ?? null;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const source = map.getSource(ROUTE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+    source?.setData(routeLines && chosenRouteId ? buildRouteFeatureCollection(routeLines, chosenRouteId) : EMPTY_COLLECTION);
+  }, [routeLines, chosenRouteId, mapLoaded]);
+
+  // Stop markers appear the moment a stop is added, before any directions.
+  const routeStops = route?.stops ?? null;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const source = map.getSource(ROUTE_ENDPOINTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
+    source?.setData(routeStops ? toStopsFeatureCollection(routeStops) : EMPTY_COLLECTION);
+  }, [routeStops, mapLoaded]);
+
+  // A saved route just opened: frame all of its stops once — after the
+  // switch to the route's city, if it needed one (the city jump would
+  // otherwise land on top of the fit).
+  const fitPending = route?.fitPending === true && route.market === marketConfig.slug;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || !fitPending) return;
+    const stops = getDiscoverSession().route?.stops ?? [];
+    if (stops.length > 0) {
+      const bounds = new mapboxgl.LngLatBounds();
+      for (const stop of stops) bounds.extend([stop.lng, stop.lat]);
+      map.fitBounds(bounds, { padding: 60, maxZoom: 15 });
+    }
+    updateRoutePlan((plan) => ({ ...plan, fitPending: false }));
+  }, [fitPending, mapLoaded]);
+
+  // Planner gone (cleared, or dropped by a city switch) → stop any pick.
+  const routeOpen = route != null;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with the external session store
+    if (!routeOpen) setPicking(false);
+  }, [routeOpen]);
+
+  // Crosshair cursor while a map click is armed to add a stop — doesn't
   // need the mount-once effect's indirection since it only touches cursor
   // style, not event-listener registration.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.getCanvas().style.cursor = pickTarget ? 'crosshair' : '';
-  }, [pickTarget]);
+    map.getCanvas().style.cursor = picking ? 'crosshair' : '';
+  }, [picking]);
 
-  // Called once the route popup finds a route. Doesn't need the draw tool's
-  // startXRef indirection — just sets data on an already-created source via
-  // the stable mapRef, so it can live here in render scope.
-  function handleRouteFound(routes: DirectionsRoute[]) {
-    const map = mapRef.current;
-    if (!map || routes.length === 0) return;
-    const selectedId = routes[0].id;
-    routeStateRef.current = { routes, selectedId };
-    const source = map.getSource(ROUTE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-    source?.setData(buildRouteFeatureCollection(routes, selectedId));
-    setRouteActive(true);
-    setRoutePopupOpen(false);
-    onSpatialFilterChange({ kind: 'route', path: routes[0].coordinates });
-  }
+  // Rail tools are mutually exclusive (the session store keeps only one of
+  // drawn / route at a time) — activating one tears down the other.
+  const drawActive = drawArmed || drawn != null;
 
-  function clearRoute() {
-    const map = mapRef.current;
-    routeStateRef.current = null;
-    const source = map?.getSource(ROUTE_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-    source?.setData({ type: 'FeatureCollection', features: [] });
-    setRouteActive(false);
-    setEndpoints({ start: null, end: null });
-    onSpatialFilterChange(null);
-  }
-
-  // Closing without having found a route — unlike handleRouteFound, there's
-  // nothing worth keeping, so this resets every bit of the route tool's
-  // scratch state (an in-progress pick included).
-  function handleRoutePopupClose() {
-    setRoutePopupOpen(false);
-    setPickTarget(null);
-    setPickedResult(null);
-    setEndpoints({ start: null, end: null });
-  }
-
-  function handleEndpointsChange(start: GeocodeSuggestion | null, end: GeocodeSuggestion | null) {
-    setEndpoints({ start, end });
-  }
-
-  // Rail tools are mutually exclusive by construction (SpatialFilter is a
-  // discriminated union) — activating one tears down whatever state the
-  // other has, committed or merely in progress.
   function handleDrawToolClick() {
-    if (drawMode === 'idle') {
-      handleRoutePopupClose();
-      if (routeStateRef.current) clearRoute();
-      startDrawRef.current();
-    } else {
+    if (drawActive) {
       resetDrawRef.current();
+      return;
     }
+    setPicking(false);
+    if (route) clearRoutePlan();
+    startDrawRef.current();
   }
 
   function handleRouteToolClick() {
-    if (routePopupOpen) {
-      handleRoutePopupClose();
+    if (route) {
+      setPicking(false);
+      clearRoutePlan();
       return;
     }
-    if (routeActive) {
-      clearRoute();
-      return;
-    }
-    if (drawMode !== 'idle') resetDrawRef.current();
-    // Guards against a stale pick from a previous session silently
-    // reapplying to the freshly (re)mounted popup's fields.
-    setPickedResult(null);
-    setRoutePopupOpen(true);
+    if (drawActive) resetDrawRef.current();
+    setHoverPreview(null);
+    startRoutePlan(marketConfig.slug);
+  }
+
+  function handleCloseRoute() {
+    setPicking(false);
+    clearRoutePlan();
   }
 
   if (failed) {
@@ -1347,48 +1407,44 @@ export function MapView({
   }
 
   return (
-    <div className={styles.mapWrap}>
+    <div className={`${styles.mapWrap} ${drawArmed ? styles.drawArmed : ''}`}>
       <div ref={containerRef} className={styles.map} />
       <MapToolRail
         tools={[
           {
             key: 'draw',
-            label: drawMode === 'idle' ? 'Draw an area to filter the map' : 'Clear drawn area',
-            icon: drawMode === 'idle' ? <PaintBrushIcon weight="bold" size={18} /> : <XIcon weight="bold" size={18} />,
-            active: drawMode !== 'idle',
+            label: drawActive ? 'Clear drawn area' : 'Draw an area to filter the map',
+            icon: drawActive ? <XIcon weight="bold" size={18} /> : <PaintBrushIcon weight="bold" size={18} />,
+            active: drawActive,
             onClick: handleDrawToolClick,
           },
           {
             key: 'route',
-            label: routeActive || routePopupOpen ? 'Clear route' : 'Plan a route and show nearby places',
-            icon:
-              routeActive || routePopupOpen ? (
-                <XIcon weight="bold" size={18} />
-              ) : (
-                <RoadHorizonIcon weight="bold" size={18} />
-              ),
-            active: routeActive || routePopupOpen,
+            label: route ? 'Clear route' : 'Plan a route and show nearby places',
+            icon: route ? <XIcon weight="bold" size={18} /> : <RoadHorizonIcon weight="bold" size={18} />,
+            active: route != null,
             onClick: handleRouteToolClick,
           },
         ]}
       />
-      {drawMode === 'drawing' ? (
+      {drawArmed ? (
         // The paintbrush cursor is desktop's only sign the tool is armed —
         // touch has no cursor, so say it in words for everyone.
         <div className={styles.drawHint} role="status">
-          <span className={styles.drawHintTouch}>Drag a finger around an area to filter the map</span>
+          <span className={styles.drawHintTouch}>Draw with one finger · two fingers move the map</span>
           <span className={styles.drawHintMouse}>Click and drag around an area · Esc to cancel</span>
+          <button type="button" className={styles.drawHintCancel} onClick={() => resetDrawRef.current()}>
+            Cancel
+          </button>
         </div>
       ) : null}
-      {routePopupOpen ? (
-        <RoutePlannerPopup
-          onClose={handleRoutePopupClose}
-          onRouteFound={handleRouteFound}
+      {route ? (
+        <RoutePlannerPanel
+          plan={route}
           venues={allVenues}
-          pickTarget={pickTarget}
-          onRequestPick={setPickTarget}
-          pickedResult={pickedResult}
-          onEndpointsChange={handleEndpointsChange}
+          picking={picking}
+          onPickingChange={setPicking}
+          onClose={handleCloseRoute}
         />
       ) : null}
       {hoverPreview ? (

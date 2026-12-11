@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { HeartIcon } from '@phosphor-icons/react/ssr';
 
-import { getEventsByIds, getSavedEventIds, getSavedVenueIds, getVenuesByIds } from '@offmap/db';
-import type { VenueRow } from '@offmap/db';
+import { deleteSavedRoute, getEventsByIds, getSavedEventIds, getSavedRoutes, getSavedVenueIds, getVenuesByIds } from '@offmap/db';
+import type { SavedRouteRow, VenueRow } from '@offmap/db';
 import { toOffmapEvent, type OffmapEvent } from '@offmap/shared';
 
 import { useAuth } from '@/lib/auth-context';
@@ -14,22 +14,37 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { EventCard } from '@/components/home/event-card';
 import { PlaceCard } from '@/components/home/place-card';
+import { RouteCard } from './route-card';
 import styles from './saved-experience.module.css';
 
-type KindFilter = 'all' | 'events' | 'places';
+type KindFilter = 'all' | 'events' | 'places' | 'routes';
 
 const KIND_ITEMS = [
   { key: 'all', label: 'All' },
   { key: 'events', label: 'Events' },
   { key: 'places', label: 'Places' },
+  { key: 'routes', label: 'Routes' },
 ];
+
+function isKindFilter(value: string | null): value is KindFilter {
+  return KIND_ITEMS.some((item) => item.key === value);
+}
 
 export function SavedExperience() {
   const { user } = useAuth();
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [events, setEvents] = useState<OffmapEvent[]>([]);
   const [places, setPlaces] = useState<VenueRow[]>([]);
+  const [routes, setRoutes] = useState<SavedRouteRow[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // /saved?kind=routes (the route planner's "Saved → Routes" link) opens on
+  // that tab. Read once from the URL on mount.
+  useEffect(() => {
+    const kind = new URLSearchParams(window.location.search).get('kind');
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot sync from the URL
+    if (isKindFilter(kind)) setKindFilter(kind);
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -40,6 +55,7 @@ export function SavedExperience() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setEvents([]);
       setPlaces([]);
+      setRoutes([]);
       setLoading(false);
       return;
     }
@@ -48,9 +64,15 @@ export function SavedExperience() {
     async function load() {
       const supabase = getBrowserSupabase();
       try {
-        const [eventIds, venueIds] = await Promise.all([
+        const [eventIds, venueIds, routeRows] = await Promise.all([
           getSavedEventIds(supabase, user!.id),
           getSavedVenueIds(supabase, user!.id),
+          // Routes failing (e.g. the saved_routes migration not applied
+          // yet) shouldn't hide saved events and places.
+          getSavedRoutes(supabase).catch((err) => {
+            console.error('failed to load saved routes', err);
+            return [] as SavedRouteRow[];
+          }),
         ]);
         const [eventRows, venueRows] = await Promise.all([
           getEventsByIds(supabase, eventIds),
@@ -59,6 +81,7 @@ export function SavedExperience() {
         if (cancelled) return;
         setEvents(eventRows.map(toOffmapEvent));
         setPlaces(venueRows);
+        setRoutes(routeRows);
       } catch (err) {
         console.error('failed to load saved items', err);
         if (!cancelled) {
@@ -88,9 +111,15 @@ export function SavedExperience() {
     setPlaces((prev) => prev.filter((venue) => venue.id !== id));
   }
 
-  const showEvents = kindFilter !== 'places' && events.length > 0;
-  const showPlaces = kindFilter !== 'events' && places.length > 0;
-  const isEmpty = !loading && !showEvents && !showPlaces;
+  async function handleRouteDelete(id: string) {
+    await deleteSavedRoute(getBrowserSupabase(), id);
+    setRoutes((prev) => prev.filter((route) => route.id !== id));
+  }
+
+  const showEvents = (kindFilter === 'all' || kindFilter === 'events') && events.length > 0;
+  const showPlaces = (kindFilter === 'all' || kindFilter === 'places') && places.length > 0;
+  const showRoutes = (kindFilter === 'all' || kindFilter === 'routes') && routes.length > 0;
+  const isEmpty = !loading && !showEvents && !showPlaces && !showRoutes;
 
   return (
     <div>
@@ -105,11 +134,19 @@ export function SavedExperience() {
       </div>
 
       {loading ? null : isEmpty ? (
-        <EmptyState
-          icon={<HeartIcon weight="duotone" size={32} />}
-          title="Nothing saved yet"
-          subtitle="Tap the heart on an event or place to save it here."
-        />
+        kindFilter === 'routes' ? (
+          <EmptyState
+            icon={<HeartIcon weight="duotone" size={32} />}
+            title="No saved routes yet"
+            subtitle="Plan a route on the Map tab and tap Save route to keep it here."
+          />
+        ) : (
+          <EmptyState
+            icon={<HeartIcon weight="duotone" size={32} />}
+            title="Nothing saved yet"
+            subtitle="Tap the heart on an event or place to save it here."
+          />
+        )
       ) : (
         <>
           {showEvents ? (
@@ -123,6 +160,13 @@ export function SavedExperience() {
             <CardRail title="Saved Places" layout="grid">
               {places.map((venue) => (
                 <PlaceCard key={venue.id} venue={venue} onFavoriteChange={(saved) => handlePlaceUnsave(venue.id, saved)} />
+              ))}
+            </CardRail>
+          ) : null}
+          {showRoutes ? (
+            <CardRail title="Saved Routes" layout="grid">
+              {routes.map((route) => (
+                <RouteCard key={route.id} route={route} onDelete={handleRouteDelete} />
               ))}
             </CardRail>
           ) : null}

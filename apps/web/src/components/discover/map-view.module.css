@@ -9,6 +9,21 @@
   height: 100%;
 }
 
+/* Draw tool armed: the browser must never claim a touch on the map for
+   scrolling or zooming the page. Mapbox already sets touch-action:none
+   while both of its touch handlers are enabled; this pins it regardless. */
+.drawArmed :global(.mapboxgl-canvas-container),
+.drawArmed :global(.mapboxgl-canvas) {
+  touch-action: none !important;
+}
+
+.drawArmed {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .previewAnchor {
   position: absolute;
   z-index: 20;
@@ -21,15 +36,22 @@
 }
 
 /* Shown while the draw tool is armed (see map-view.tsx). Sits under the
-   tool rail's row, centered over the map. */
+   tool rail's row, centered over the map. left/right + margin:auto (not
+   left:50% + translate) so on a phone it can use the full width instead of
+   being squeezed into the right half and wrapping into a tall pill. */
 .drawHint {
   position: absolute;
   z-index: 4;
   top: 120px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100% - 96px);
-  padding: 8px 14px;
+  left: 64px;
+  right: 16px;
+  margin: 0 auto;
+  width: max-content;
+  max-width: calc(100% - 80px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
   border-radius: var(--radius-pill);
   background: var(--color-map-panel-bg);
   backdrop-filter: blur(8px);
@@ -38,8 +60,20 @@
   color: var(--color-text);
   font-size: 12.5px;
   font-weight: 600;
-  text-align: center;
-  pointer-events: none;
+  line-height: 1.3;
+}
+
+.drawHintCancel {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .drawHintMouse {
@@ -52,5 +86,14 @@
   }
   .drawHintMouse {
     display: inline;
+  }
+}
+
+/* Phones: zoom buttons live top-right (see map-view.tsx), pushed below the
+   filters overlay's rows and the route planner's summary card (112px +
+   its ~56px height). */
+@media (max-width: 899px) {
+  .mapWrap :global(.mapboxgl-ctrl-top-right) {
+    top: 168px;
   }
 }

@@ -9,12 +9,13 @@ import {
   getEventsByVenueIds,
   getNearbyEvents,
   getOrganizerMapPins,
+  getSavedRoute,
   getVenues,
   getVenuesByIds,
   searchEvents,
   searchVenueIds,
 } from '@offmap/db';
-import { DEFAULT_MARKET_SLUG, deriveSubcategoriesForCategory, expandQuery, matchesExpansion, eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue, toOffmapVenue, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
+import { DEFAULT_MARKET_SLUG, MARKETS, type MarketSlug, deriveSubcategoriesForCategory, expandQuery, matchesExpansion, eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue, toOffmapVenue, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
 
 import { publicPhotoUrl } from '@/lib/photo-url';
 import { getBrowserSupabase } from '@/lib/supabase/client';
@@ -23,10 +24,23 @@ import { CategoryIcon } from '@/lib/icons';
 import { usePageTransition } from '@/components/layout/page-transition-provider';
 import { useAutoTour } from '@/components/tour/tour-provider';
 import { useMarket } from '@/lib/market-context';
+import {
+  addRouteStop,
+  getDiscoverSession,
+  loadRoutePlan,
+  noteMapExit,
+  selectedRoute,
+  setFilters,
+  stopKeyForEvent,
+  stopKeyForVenue,
+  useDiscoverSession,
+  type RouteStop,
+} from '@/lib/discover-session';
 
 import { MapFiltersOverlay, type DiscoverKindFilter } from './map-filters-overlay';
 import { MapView, type EventPin, type EventPinStyle, type SpatialFilter } from './map-view';
 import { NearbyPanel, type NearbyPanelItem } from './nearby-panel';
+import { RouteStopCard, type RouteCandidate } from './route-stop-card';
 import styles from './discover-experience.module.css';
 
 const ROW_ICON_SIZE = 18;
@@ -45,9 +59,32 @@ function isWithinSpatialFilter(point: { lat: number; lng: number }, filter: Spat
     : distanceToRouteMeters(point, filter.path) <= ROUTE_FILTER_BUFFER_METERS;
 }
 
+function venueRouteStop(venue: VenueRow): RouteStop | undefined {
+  if (venue.latitude == null || venue.longitude == null) return undefined;
+  return {
+    key: stopKeyForVenue(venue.id),
+    label: venue.name,
+    sublabel: venue.neighborhood ?? venue.address ?? undefined,
+    lat: venue.latitude,
+    lng: venue.longitude,
+    venueId: venue.id,
+  };
+}
+
+/** The city whose geocoding area contains a point (a saved route's first
+ * stop), if any. */
+function marketForPoint(point: { lat: number; lng: number }): MarketSlug | null {
+  for (const config of Object.values(MARKETS)) {
+    const b = config.geocodeBbox;
+    if (point.lng >= b.minLng && point.lng <= b.maxLng && point.lat >= b.minLat && point.lat <= b.maxLat) return config.slug;
+  }
+  return null;
+}
+
 function buildPlaceItem(venue: VenueRow): NearbyPanelItem {
   const hours = formatVenueHours(venue.venue_opening_hours);
   return {
+    routeStop: venueRouteStop(venue),
     id: `venue:${venue.id}`,
     href: `/venue/${venue.id}`,
     icon: rowIcon(venuePrimaryCategory(venue)?.id ?? venue.categories[0]),
@@ -60,6 +97,17 @@ function buildPlaceItem(venue: VenueRow): NearbyPanelItem {
 function buildEventItem(event: EventRow, venuesById: Map<number, VenueRow>): NearbyPanelItem {
   const venue = venuesById.get(event.venue_id);
   return {
+    routeStop:
+      venue && venue.latitude != null && venue.longitude != null
+        ? {
+            key: stopKeyForEvent(event.id),
+            label: event.title,
+            sublabel: venue.name,
+            lat: venue.latitude,
+            lng: venue.longitude,
+            eventId: event.id,
+          }
+        : undefined,
     id: `event:${event.id}`,
     href: `/event/${event.id}`,
     icon: rowIcon(event.categories[0]),
@@ -135,25 +183,43 @@ const SEARCH_VENUES_FETCH_LIMIT = 500;
 
 type PanelMode = 'nearby' | 'cluster' | 'viewport';
 
+// The last city's venue list fetched on the client, kept across this page
+// unmounting (a pin tap opens its detail page) so coming back to a
+// non-default city shows its pins immediately instead of after a refetch.
+let clientVenuesCache: { market: MarketSlug; venues: VenueRow[] } | null = null;
+
 export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow[] }) {
   const router = useRouter();
   const { startExpand } = usePageTransition();
-  const { market } = useMarket();
+  const { market, setMarket } = useMarket();
   // Seeded from the SSR'd default-market venues (discover/page.tsx), then
   // re-fetched client-side whenever the switcher picks a different market —
   // see the effect below. Pins only ever reflect the explicitly selected
   // market, never the map's current pan position (panning away from the
   // selected market shows an empty map there until the user switches).
-  const [venues, setVenues] = useState(initialVenues);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [kindFilter, setKindFilter] = useState<DiscoverKindFilter>('all');
-  const [activeCategory, setActiveCategory] = useState<OffmapCategory | null>(null);
-  const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
+  const [venues, setVenues] = useState(() =>
+    clientVenuesCache && clientVenuesCache.market === market ? clientVenuesCache.venues : initialVenues
+  );
+  // Filters, the drawn area and the route live in the discover session
+  // store, not local state, so they're all still there after a pin's page
+  // and a swipe back (lib/discover-session.ts).
+  const session = useDiscoverSession();
+  const { searchTerm, kindFilter, activeCategory, activeSubcategory } = session.filters;
+  const routePlan = session.route;
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number } | null>(null);
   // Which spatial tool (draw or route) is narrowing the map's pins, if
   // either — see map-view.tsx's SpatialFilter for why these are mutually
   // exclusive by construction rather than two separate nullable fields.
-  const [spatialFilter, setSpatialFilter] = useState<SpatialFilter | null>(null);
+  const routePath = selectedRoute(routePlan)?.coordinates ?? null;
+  const drawnRing = routePlan ? null : (session.drawn?.ring ?? null);
+  const spatialFilter: SpatialFilter | null = useMemo(
+    () =>
+      routePath ? { kind: 'route', path: routePath } : drawnRing ? { kind: 'polygon', ring: drawnRing } : null,
+    [routePath, drawnRing]
+  );
+  // A pin tapped while planning a route: "Add to route" / "View details".
+  const [routeCandidate, setRouteCandidate] = useState<RouteCandidate | null>(null);
+  const routeStopKeys = useMemo(() => new Set(routePlan?.stops.map((s) => s.key) ?? []), [routePlan?.stops]);
   const [nearbyEvents, setNearbyEvents] = useState<EventRow[]>([]);
   const [loadingNearby, setLoadingNearby] = useState(true);
   // Server-side search hits, tagged with the term + market they were fetched
@@ -193,7 +259,9 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       try {
         const supabase = getBrowserSupabase();
         const nextVenues = await getVenues(supabase, { market, onlyGeocoded: true });
-        if (!cancelled) setVenues(nextVenues);
+        if (cancelled) return;
+        clientVenuesCache = { market, venues: nextVenues };
+        setVenues(nextVenues);
       } catch (err) {
         console.error('getVenues (market switch) failed', err);
         if (!cancelled) setVenues([]);
@@ -218,20 +286,72 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   }, [venuesById, eventOnlyVenuesById]);
 
   function handleCategoryChange(category: OffmapCategory | null) {
-    setActiveCategory(category);
-    setActiveSubcategory(null);
+    setFilters({ activeCategory: category, activeSubcategory: null });
   }
 
   function handleSearchChange(term: string) {
-    setSearchTerm(term);
     // Typing a search while a category is selected would otherwise scope
     // results to that category, silently hiding matches outside it — search
     // should look everywhere, so starting one drops the category filter.
     if (term.trim() && (activeCategory || activeSubcategory)) {
-      setActiveCategory(null);
-      setActiveSubcategory(null);
+      setFilters({ searchTerm: term, activeCategory: null, activeSubcategory: null });
+    } else {
+      setFilters({ searchTerm: term });
     }
   }
+
+  // Opening a saved route: Saved → Routes links to /discover?route=<id>.
+  // Read straight from the URL once on mount (useSearchParams would opt the
+  // whole statically rendered page into client rendering), then the param
+  // is dropped so a later reload doesn't re-open it over newer edits.
+  const [routeLoadError, setRouteLoadError] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('route');
+    if (!id) return;
+    params.delete('route');
+    const query = params.toString();
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+    let cancelled = false;
+    (async () => {
+      try {
+        const row = await getSavedRoute(getBrowserSupabase(), id);
+        if (cancelled) return;
+        if (!row || row.stops.length === 0) {
+          setRouteLoadError('That saved route couldn’t be found.');
+          return;
+        }
+        const routeMarket = marketForPoint(row.stops[0]) ?? market;
+        loadRoutePlan({
+          market: routeMarket,
+          stops: row.stops,
+          mode: row.mode,
+          collapsed: true,
+          savedRouteId: row.id,
+          name: row.name,
+        });
+        if (routeMarket !== market) setMarket(routeMarket);
+      } catch (err) {
+        console.error('getSavedRoute failed', err);
+        if (!cancelled) setRouteLoadError('Couldn’t open that saved route — try again.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Mount-only: the param is consumed on first read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!routeLoadError) return;
+    const timer = setTimeout(() => setRouteLoadError(null), 4000);
+    return () => clearTimeout(timer);
+  }, [routeLoadError]);
+
+  // The planner closed (or switched cities) — drop a pending pin card.
+  const planning = routePlan != null;
+  if (!planning && routeCandidate) setRouteCandidate(null);
 
   // Subcategories are derived from venues only (not nearbyEvents, which is
   // just a viewport-scoped slice) — good enough for a pill row, and avoids
@@ -412,7 +532,23 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     setFocusEvents([]);
   }
 
+  // Pin clicks reach here through map-view's mount-once effect, which
+  // captured this function on the first render — so it reads the route from
+  // the store (and event pins from a ref), never from this render's closure.
   function handlePointClick(venue: VenueRow, originRect: DOMRect) {
+    if (getDiscoverSession().route) {
+      const stop = venueRouteStop(venue);
+      if (stop) {
+        router.prefetch(`/venue/${venue.id}`);
+        setRouteCandidate({
+          stop,
+          title: venue.name,
+          subtitle: venue.neighborhood ?? venue.address ?? null,
+          href: `/venue/${venue.id}`,
+        });
+        return;
+      }
+    }
     router.prefetch(`/venue/${venue.id}`);
     // startExpand lives in PageTransitionProvider (mounted in the root
     // layout, above this page) rather than local state here — this
@@ -420,6 +556,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     // below actually swaps the route, which would otherwise kill the
     // overlay's animation mid-flight regardless of its own timers.
     startExpand(venue, originRect);
+    noteMapExit(`/venue/${venue.id}`);
     router.push(`/venue/${venue.id}`);
   }
 
@@ -590,10 +727,48 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     return pins;
   }, [kindFilter, nearbyEvents, venueIds, allVenuesById, organizerPinStyles]);
 
+  const eventPinsRef = useRef(eventPins);
+  useEffect(() => {
+    eventPinsRef.current = eventPins;
+  }, [eventPins]);
+
   useAutoTour('discover');
 
   function handleEventPinClick(eventId: number) {
+    const pin = getDiscoverSession().route ? eventPinsRef.current.find((p) => p.eventId === eventId) : undefined;
+    if (pin) {
+      router.prefetch(`/event/${eventId}`);
+      setRouteCandidate({
+        stop: {
+          key: stopKeyForEvent(eventId),
+          label: pin.title,
+          sublabel: pin.preview.venueName ?? undefined,
+          lat: pin.lat,
+          lng: pin.lng,
+          eventId,
+        },
+        title: pin.title,
+        subtitle: [pin.preview.venueName, formatEventDateTime(pin.preview.startTime, pin.preview.endTime, pin.preview.kind)]
+          .filter(Boolean)
+          .join(' · '),
+        href: `/event/${eventId}`,
+      });
+      return;
+    }
+    noteMapExit(`/event/${eventId}`);
     router.push(`/event/${eventId}`);
+  }
+
+  function handleAddCandidate() {
+    if (!routeCandidate || !routePlan) return;
+    addRouteStop(routeCandidate.stop, routePlan.market);
+    setRouteCandidate(null);
+  }
+
+
+  function handleAddNearbyItem(item: NearbyPanelItem) {
+    if (!item.routeStop || !routePlan) return;
+    addRouteStop(item.routeStop, routePlan.market);
   }
 
   return (
@@ -607,18 +782,17 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         onViewportVenuesChange={handleViewportVenuesChange}
         onPointClick={handlePointClick}
         onEventPinClick={handleEventPinClick}
-        onSpatialFilterChange={setSpatialFilter}
       />
       <MapFiltersOverlay
         searchTerm={searchTerm}
         onSearchChange={handleSearchChange}
         kindFilter={kindFilter}
-        onKindChange={setKindFilter}
+        onKindChange={(kind: DiscoverKindFilter) => setFilters({ kindFilter: kind })}
         activeCategory={activeCategory}
         onCategoryChange={handleCategoryChange}
         subcategories={subcategoriesForCategory}
         activeSubcategory={activeSubcategory}
-        onSubcategoryChange={setActiveSubcategory}
+        onSubcategoryChange={(sub: string | null) => setFilters({ activeSubcategory: sub })}
       />
       <NearbyPanel
         icon={
@@ -645,7 +819,27 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         emptySubtitle={kindFilter === 'places' ? 'Try a different filter or search.' : 'Pan or zoom the map to look somewhere else.'}
         onClear={panelMode !== 'nearby' ? handleClearFocus : undefined}
         revealSignal={panelRevealSignal}
+        onAddToRoute={routePlan ? handleAddNearbyItem : undefined}
+        routeStopKeys={routeStopKeys}
+        hiddenOnPhone={routePlan != null && !routePlan.collapsed}
       />
+      {routeCandidate ? (
+        <RouteStopCard
+          candidate={routeCandidate}
+          inRoute={routeStopKeys.has(routeCandidate.stop.key)}
+          onAdd={handleAddCandidate}
+          onViewDetails={() => {
+            noteMapExit(routeCandidate.href);
+            router.push(routeCandidate.href);
+          }}
+          onDismiss={() => setRouteCandidate(null)}
+        />
+      ) : null}
+      {routeLoadError ? (
+        <p className={styles.toast} role="status">
+          {routeLoadError}
+        </p>
+      ) : null}
     </div>
   );
 }

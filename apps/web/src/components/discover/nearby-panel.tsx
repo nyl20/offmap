@@ -2,9 +2,10 @@
 
 import { useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { MapPinIcon } from '@phosphor-icons/react/ssr';
+import { CheckIcon, MapPinIcon, PlusIcon } from '@phosphor-icons/react/ssr';
 
 import { EmptyState } from '@/components/ui/empty-state';
+import { noteMapExit, type RouteStop } from '@/lib/discover-session';
 import styles from './nearby-panel.module.css';
 
 export type NearbyPanelItem = {
@@ -18,6 +19,8 @@ export type NearbyPanelItem = {
   // page worth opening (a Place, or other things on there). Outside the
   // row's own link because links can't nest.
   venue?: { href: string; name: string; more: number };
+  /** Where this row would go as a route stop (absent = no known location). */
+  routeStop?: RouteStop;
 };
 
 const COLLAPSED_COUNT = 10;
@@ -41,9 +44,27 @@ type NearbyPanelProps = {
   /** Bump to pop a collapsed sheet back open (e.g. the user tapped a cluster
    *  and needs to see its list). */
   revealSignal?: number;
+  /** Set while a route is being planned: rows get a + button. */
+  onAddToRoute?: (item: NearbyPanelItem) => void;
+  /** Stop keys already in that route (their button shows a check). */
+  routeStopKeys?: Set<string>;
+  /** Phone only: get out of the way of the route planner's sheet. */
+  hiddenOnPhone?: boolean;
 };
 
-export function NearbyPanel({ icon, label, items, loading, emptyTitle, emptySubtitle, onClear, revealSignal }: NearbyPanelProps) {
+export function NearbyPanel({
+  icon,
+  label,
+  items,
+  loading,
+  emptyTitle,
+  emptySubtitle,
+  onClear,
+  revealSignal,
+  onAddToRoute,
+  routeStopKeys,
+  hiddenOnPhone = false,
+}: NearbyPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const visible = expanded ? items : items.slice(0, COLLAPSED_COUNT);
   const hiddenCount = items.length - visible.length;
@@ -117,7 +138,7 @@ export function NearbyPanel({ icon, label, items, loading, emptyTitle, emptySubt
 
   return (
     <div
-      className={`${styles.panel} ${sheetHidden ? styles.sheetHidden : ''} ${dragY ? styles.dragging : ''}`}
+      className={`${styles.panel} ${sheetHidden ? styles.sheetHidden : ''} ${dragY ? styles.dragging : ''} ${hiddenOnPhone ? styles.hiddenOnPhone : ''}`}
       style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
       data-tour="map-nearby"
       data-map-obstruction
@@ -164,15 +185,33 @@ export function NearbyPanel({ icon, label, items, loading, emptyTitle, emptySubt
             <>
               {visible.map((item) => (
                 <div key={item.id} className={styles.rowWrap}>
-                  <Link href={item.href} className={styles.row}>
-                    <RowThumb icon={item.icon} imageUrl={item.imageUrl} />
-                    <div className={styles.rowCopy}>
-                      <p className={styles.rowTitle}>{item.title}</p>
-                      <span className={styles.rowSub}>{item.subtitle}</span>
-                    </div>
-                  </Link>
+                  <div className={styles.rowLine}>
+                    <Link href={item.href} className={styles.row} onClick={() => noteMapExit(item.href)}>
+                      <RowThumb icon={item.icon} imageUrl={item.imageUrl} />
+                      <div className={styles.rowCopy}>
+                        <p className={styles.rowTitle}>{item.title}</p>
+                        <span className={styles.rowSub}>{item.subtitle}</span>
+                      </div>
+                    </Link>
+                    {onAddToRoute && item.routeStop ? (
+                      routeStopKeys?.has(item.routeStop.key) ? (
+                        <span className={`${styles.addStop} ${styles.addStopDone}`} aria-label={`${item.title} is in your route`}>
+                          <CheckIcon weight="bold" size={16} />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.addStop}
+                          aria-label={`Add ${item.title} to route`}
+                          onClick={() => onAddToRoute(item)}
+                        >
+                          <PlusIcon weight="bold" size={16} />
+                        </button>
+                      )
+                    ) : null}
+                  </div>
                   {item.venue ? (
-                    <Link href={item.venue.href} className={styles.rowVenue}>
+                    <Link href={item.venue.href} className={styles.rowVenue} onClick={() => noteMapExit(item.venue!.href)}>
                       <span className={styles.rowVenueName}>{item.venue.name}</span>
                       {item.venue.more > 0 ? <span className={styles.rowVenueMore}>· {item.venue.more} more here</span> : null}
                     </Link>

@@ -36,6 +36,13 @@ type LocationAutocompleteProps = {
    * is passed (each pick produces a fresh one, so effect identity is enough
    * of a trigger; there's no need for a separate "did this change" flag). */
   externalSelection?: GeocodeSuggestion | null;
+  /** Empty the field again after a pick — for an "add another" input. */
+  clearOnSelect?: boolean;
+  /** Render suggestions in the normal flow instead of as a floating
+   * dropdown — inside a scrolling sheet a floating list gets clipped. */
+  inlineSuggestions?: boolean;
+  onFocus?: () => void;
+  onBlur?: () => void;
 };
 
 function localVenueMatches(query: string, venues: VenueRow[]): GeocodeSuggestion[] {
@@ -59,7 +66,17 @@ function localVenueMatches(query: string, venues: VenueRow[]): GeocodeSuggestion
   }));
 }
 
-export function LocationAutocomplete({ placeholder, onSelect, venues, externalSelection, ...rest }: LocationAutocompleteProps) {
+export function LocationAutocomplete({
+  placeholder,
+  onSelect,
+  venues,
+  externalSelection,
+  clearOnSelect = false,
+  inlineSuggestions = false,
+  onFocus,
+  onBlur,
+  ...rest
+}: LocationAutocompleteProps) {
   const marketConfig = useMarketConfig();
   const [value, setValue] = useState('');
   const [remoteSuggestions, setRemoteSuggestions] = useState<GeocodeSuggestion[]>([]);
@@ -146,9 +163,10 @@ export function LocationAutocomplete({ placeholder, onSelect, venues, externalSe
   }, [open]);
 
   function selectSuggestion(s: GeocodeSuggestion) {
-    justSelectedLabelRef.current = s.label;
-    setValue(s.label);
+    justSelectedLabelRef.current = clearOnSelect ? null : s.label;
+    setValue(clearOnSelect ? '' : s.label);
     setRemoteSuggestions([]);
+    setRemoteStatus('idle');
     setOpen(false);
     onSelect(s);
   }
@@ -188,13 +206,18 @@ export function LocationAutocomplete({ placeholder, onSelect, venues, externalSe
   const showError = open && !showList && value.trim() !== '' && remoteStatus === 'error';
 
   return (
-    <div className={styles.wrap} ref={containerRef}>
+    <div className={`${styles.wrap} ${inlineSuggestions ? styles.inline : ''}`} ref={containerRef}>
       <div className={styles.inputRow}>
         <MagnifyingGlassIcon weight="regular" size={15} />
         <input
           value={value}
           onChange={(e) => handleChange(e.target.value)}
-          onFocus={() => combinedSuggestions.length > 0 && setOpen(true)}
+          onFocus={() => {
+            if (combinedSuggestions.length > 0) setOpen(true);
+            onFocus?.();
+          }}
+          onBlur={onBlur}
+          enterKeyHint="search"
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           aria-label={rest['aria-label']}

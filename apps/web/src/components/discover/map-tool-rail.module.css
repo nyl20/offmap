@@ -41,3 +41,12 @@
   color: var(--color-on-fill, #fffdf6);
   border-color: transparent;
 }
+
+/* Touch screens: a finger-sized target (the route planner and draw hint
+   start at left:64px, just clear of this wider rail). */
+@media (pointer: coarse) {
+  .toolButton {
+    width: 40px;
+    height: 40px;
+  }
+}

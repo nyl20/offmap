@@ -1,0 +1,100 @@
+/* Floats at the bottom of the map, above the route planner / Nearby sheet
+   on phones and left of the Nearby side panel on desktop. */
+.card {
+  position: absolute;
+  z-index: 30;
+  left: 16px;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  margin: 0 auto;
+  max-width: 420px;
+  padding: 14px 14px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+  animation: route-card-in 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (min-width: 900px) {
+  .card {
+    right: calc(380px + 16px);
+  }
+}
+
+@keyframes route-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    animation: none;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.title,
+.subtitle {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.subtitle {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+
+.close {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin: -6px -4px 0 0;
+  border-radius: 50%;
+  border: none;
+  background: var(--color-bg-elevated-2);
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.actions > * {
+  padding-left: 10px;
+  padding-right: 10px;
+  white-space: nowrap;
+}

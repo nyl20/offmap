@@ -279,3 +279,49 @@
   text-underline-offset: 2px;
   color: var(--color-text);
 }
+
+/* A row's link plus, while a route is being planned, its + button. */
+.rowLine {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rowLine .row {
+  flex: 1;
+  min-width: 0;
+}
+
+.addStop {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.addStop:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+}
+
+.addStopDone {
+  border-color: transparent;
+  background: var(--icon-fill, var(--color-mint));
+  color: var(--color-on-fill, #fffdf6);
+  cursor: default;
+}
+
+/* The route planner's sheet takes this spot on phones. */
+@media (max-width: 899px) {
+  .hiddenOnPhone {
+    display: none;
+  }
+}

@@ -145,6 +145,40 @@ export type SavedVenueRow = {
   created_at: string;
 };
 
+// See supabase/migrations/20261222000000_saved_routes.sql. `stops` is the
+// ordered stop list from the Discover map's route planner.
+export type SavedRouteStop = {
+  key: string;
+  label: string;
+  sublabel?: string;
+  lat: number;
+  lng: number;
+  venueId?: number;
+  eventId?: number;
+};
+
+export type SavedRouteMode = 'driving' | 'walking' | 'cycling';
+
+export type SavedRouteRow = {
+  id: string;
+  user_id: string;
+  name: string;
+  mode: SavedRouteMode;
+  stops: SavedRouteStop[];
+  distance_meters: number | null;
+  duration_seconds: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SavedRouteInput = {
+  name: string;
+  mode: SavedRouteMode;
+  stops: SavedRouteStop[];
+  distance_meters: number | null;
+  duration_seconds: number | null;
+};
+
 // ======================================================= reviews/photos ====
 // See supabase/migrations_archive/20261201000000_add_reviews_and_photos.sql.
 // Exactly one of venue_id/event_id is set on both row types (enforced by a
