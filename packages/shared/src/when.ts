@@ -173,11 +173,18 @@ export function resolveWhenWindow(filter: WhenFilter, now: number, timeZone: str
   }
 }
 
-/** Every day the window touches, as day keys (capped). */
+/** The window's last day. A window that only runs into the small hours
+ * (Tonight ends 4am) belongs to the night it started, not the next day —
+ * same overnight rule as eventDayKeys. */
+function windowLastDay(window: TimeWindow, timeZone: string): string {
+  return dayKey(Math.max(window.start, window.end - OVERNIGHT_SPILL_MS), timeZone);
+}
+
+/** Every day the window covers, as day keys (capped). */
 export function windowDays(window: TimeWindow, timeZone: string, max = 62): string[] {
   if (window.end <= window.start) return [];
   const first = dayKey(window.start, timeZone);
-  const last = dayKey(window.end - 1, timeZone);
+  const last = windowLastDay(window, timeZone);
   const out: string[] = [];
   for (let key = first; key <= last && out.length < max; key = addDays(key, 1)) out.push(key);
   return out;
@@ -270,10 +277,14 @@ export function eventMatchesWhen(
 }
 
 /** The day an event is listed under: its start, or the window's first day
- * if it was already going when the window opened. */
+ * if it was already going when the window opened. A late-night start past
+ * the window's last day (1am in "Tonight") stays with that night. */
 export function agendaDayKey(event: TimedEvent, window: TimeWindow | null, timeZone: string, now: number = Date.now()): string {
   const iv = eventInterval(event, timeZone);
-  return dayKey(Math.max(iv.start, window?.start ?? now), timeZone);
+  const key = dayKey(Math.max(iv.start, window?.start ?? now), timeZone);
+  if (!window || window.end <= window.start) return key;
+  const last = windowLastDay(window, timeZone);
+  return key > last ? last : key;
 }
 
 /** The day keys an event is on during [fromKey, toKey], inclusive — one

@@ -14,11 +14,23 @@
 --
 -- Parameter lists change, so the old functions are dropped first (a plain
 -- create or replace would add an overload and make calls ambiguous).
--- Run in the Supabase SQL Editor BEFORE deploying the web app that uses it.
+--
+-- ALSO FOLDS IN 20261216000000_search_typo_fallback.sql, which turned out
+-- not to be live (search_units had no has_synonyms column, and the first
+-- attempt at this file failed on it): its search_units + search_venues are
+-- copied below verbatim, and search_events here is its version plus the
+-- time window. Don't run 20261216 separately — its old 4-argument
+-- search_events would sit beside the 6-argument one and make calls
+-- ambiguous.
+--
+-- Safe to re-run: every function is dropped (both old and new signatures)
+-- or create-or-replaced. The web app already deployed falls back when
+-- these don't exist yet, so this can run any time.
 
 -- ── nearby_events ──────────────────────────────────────────────────────────
 
 drop function if exists public.nearby_events(double precision, double precision, integer, timestamptz, boolean);
+drop function if exists public.nearby_events(double precision, double precision, integer, timestamptz, boolean, timestamptz);
 
 create function public.nearby_events(
   lat double precision,
@@ -51,11 +63,106 @@ $$;
 grant execute on function public.nearby_events(double precision, double precision, integer, timestamptz, boolean, timestamptz)
   to anon, authenticated;
 
+-- ── search_units + search_venues (from 20261216, verbatim) ─────────────────
+
+drop function if exists public.search_units(jsonb);
+
+create function public.search_units(p_units jsonb)
+returns table (txt text, q tsquery, cats text[], subs text[], has_synonyms boolean)
+language sql
+immutable
+as $$
+  select txt, q, cats, subs, has_synonyms
+  from (
+    select
+      coalesce(u->>'text', '') as txt,
+      websearch_to_tsquery('english'::regconfig, concat_ws(' or ',
+        nullif(u->>'text', ''),
+        (select string_agg('"' || replace(t, '"', '') || '"', ' or ')
+           from jsonb_array_elements_text(coalesce(u->'terms', '[]'::jsonb)) as t)
+      )) as q,
+      array(select jsonb_array_elements_text(coalesce(u->'categories', '[]'::jsonb))) as cats,
+      array(select jsonb_array_elements_text(coalesce(u->'subCategories', '[]'::jsonb))) as subs,
+      (jsonb_array_length(coalesce(u->'terms', '[]'::jsonb))
+        + jsonb_array_length(coalesce(u->'categories', '[]'::jsonb))
+        + jsonb_array_length(coalesce(u->'subCategories', '[]'::jsonb))) > 0 as has_synonyms
+    from jsonb_array_elements(
+      case when jsonb_typeof(p_units) = 'array' then p_units else '[]'::jsonb end
+    ) as u
+  ) x
+  where numnode(q) > 0 or cardinality(cats) > 0 or cardinality(subs) > 0
+$$;
+
+grant execute on function public.search_units(jsonb) to anon, authenticated;
+
+-- ── search_venues ──────────────────────────────────────────────────────────
+
+create or replace function public.search_venues(
+  p_query text,
+  p_units jsonb,
+  p_market text default null,
+  p_limit int default 24
+) returns setof public.venues
+language sql
+stable
+security invoker
+set search_path = public, extensions
+as $$
+  with units as (
+    select
+      u.*,
+      (
+        not u.has_synonyms
+        and position(' ' in u.txt) = 0
+        and length(u.txt) >= 5
+        and not exists (
+          select 1 from public.venues x
+          where x.search_vector @@ u.q
+            and x.is_permanent and not x.is_host_only
+            and (p_market is null or x.market = p_market)
+        )
+      ) as fuzzy
+    from public.search_units(p_units) u
+  )
+  select v.*
+  from public.venues v
+  cross join lateral (
+    select
+      bool_and(
+        coalesce(v.search_vector @@ u.q, false)
+        or v.categories && u.cats
+        or v.sub_categories && u.subs
+        or (u.fuzzy and word_similarity(u.txt, v.name) >= 0.4)
+      ) as matched,
+      bool_and(coalesce(v.search_vector @@ u.q, false)) as text_hit,
+      sum(
+        ts_rank(coalesce(v.search_vector, ''::tsvector), u.q)
+        + case when u.fuzzy then word_similarity(u.txt, v.name) else 0 end
+      ) as rank
+    from units u
+  ) m
+  where v.is_permanent
+    and not v.is_host_only
+    and (p_market is null or v.market = p_market)
+    and coalesce(m.matched, true)
+  order by
+    case
+      when to_tsvector('english'::regconfig, v.name) @@ websearch_to_tsquery('english'::regconfig, coalesce(p_query, '')) then 0
+      when coalesce(m.text_hit, false) then 1
+      else 2
+    end,
+    coalesce(m.rank, 0) desc,
+    v.is_featured desc,
+    v.id
+  limit greatest(coalesce(p_limit, 24), 1)
+$$;
+
 -- ── search_events ──────────────────────────────────────────────────────────
 -- Body identical to 20261216000000_search_typo_fallback.sql except the two
 -- time conditions.
 
 drop function if exists public.search_events(text, jsonb, text, int);
+drop function if exists public.search_events(text, jsonb, text, int, timestamptz, timestamptz);
 
 create function public.search_events(
   p_query text,
