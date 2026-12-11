@@ -21,6 +21,7 @@ import { RoutePlannerPopup, type PickTarget } from './route-planner-popup';
 import styles from './map-view.module.css';
 
 const SOURCE_ID = 'venues';
+const FEATURED_SOURCE_ID = 'featured-venues';
 const EVENT_SOURCE_ID = 'event-pins';
 const DRAW_SOURCE_ID = 'draw-shape';
 const ROUTE_SOURCE_ID = 'route-lines';
@@ -70,7 +71,13 @@ const TOP_FLIP_THRESHOLD = 320;
 const CLOSE_GRACE_MS = 180;
 
 type VenueProperties = { id: number; name: string };
-type EventPinProperties = { eventId: number; pinKey?: string };
+type EventPinProperties = { eventId: number; featured: boolean; pinKey?: string };
+
+// Featured (is_featured) venues and events draw as a star instead of the
+// plain circle. Each pair is the circle layer and the star layer that
+// together show one kind of pin, so hover/click wiring registers on both.
+const VENUE_POINT_LAYERS = ['unclustered-point', 'featured-point'];
+const EVENT_POINT_LAYERS = ['event-point', 'event-featured-point', 'event-custom-pin'];
 
 /** An organizer's custom marker (emoji or logo on their page color). `key`
  * is the map image id; one per organizer. */
@@ -85,6 +92,9 @@ export type EventPin = {
   lat: number;
   lng: number;
   title: string;
+  /** is_featured — drawn as a star instead of a circle (unless it has a
+   * custom organizer pin, which always wins). */
+  featured: boolean;
   pin?: EventPinStyle;
   /** What its hover card shows (EventPreviewCard). */
   preview: EventPinPreview;
@@ -140,6 +150,61 @@ function renderPin(style: EventPinStyle, logo?: HTMLImageElement): ImageData {
   return ctx.getImageData(0, 0, size, size);
 }
 
+// The featured-pin star, canvas-drawn like the organizer pins above: the
+// pin's color with a white rim and the same soft drop shadow the circle
+// pins get. Bigger than the 13px circle (radius 5 + 1.5 stroke) so it reads
+// as a promotion, not just a different shape. Not an SDF image, so a theme
+// change re-renders it with updateImage instead of a paint property.
+const STAR_CSS_PX = 24;
+const FEATURED_VENUE_STAR = 'featured-star-venue';
+const FEATURED_EVENT_STAR = 'featured-star-event';
+
+function renderStar(color: string): ImageData {
+  const size = STAR_CSS_PX * PIN_RATIO;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const c = size / 2;
+  const outer = c - 5 * PIN_RATIO; // 14px star; the margin keeps the rim and shadow unclipped
+  const inner = outer * 0.48;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outer : inner;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const x = c + r * Math.cos(a);
+    const y = c + r * Math.sin(a) + 0.5 * PIN_RATIO; // optical centering
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  // White underlay (fill + stroke) carries the shadow, then the color fill
+  // covers its inner half, leaving a 1.5px white rim like the circles'.
+  ctx.shadowColor = 'rgba(0,0,0,0.3)';
+  ctx.shadowBlur = 3 * PIN_RATIO;
+  ctx.shadowOffsetY = 1.5 * PIN_RATIO;
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3 * PIN_RATIO;
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = color;
+  ctx.fill();
+  return ctx.getImageData(0, 0, size, size);
+}
+
+function setStarImages(map: mapboxgl.Map, colors: { pinColor: string; eventPinColor: string }) {
+  for (const [key, color] of [
+    [FEATURED_VENUE_STAR, colors.pinColor],
+    [FEATURED_EVENT_STAR, colors.eventPinColor],
+  ] as const) {
+    if (map.hasImage(key)) map.updateImage(key, renderStar(color));
+    else map.addImage(key, renderStar(color), { pixelRatio: PIN_RATIO });
+  }
+}
+
 function addPinImage(map: mapboxgl.Map, style: EventPinStyle) {
   if (map.hasImage(style.key)) return;
   map.addImage(style.key, renderPin(style), { pixelRatio: PIN_RATIO });
@@ -173,11 +238,14 @@ function getMapPaintColors() {
   };
 }
 
-function toFeatureCollection(venues: VenueRow[]): FeatureCollection<Point, VenueProperties> {
+/** Featured venues go in their own unclustered source (stars always show
+ * individually, never folded into a count bubble); everything else goes in
+ * the clustered one. `featured` picks which half. */
+function toFeatureCollection(venues: VenueRow[], featured: boolean): FeatureCollection<Point, VenueProperties> {
   return {
     type: 'FeatureCollection',
     features: venues
-      .filter((v) => v.latitude != null && v.longitude != null)
+      .filter((v) => v.latitude != null && v.longitude != null && (v.is_featured === true) === featured)
       .map((v) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [v.longitude as number, v.latitude as number] },
@@ -192,7 +260,9 @@ function toEventFeatureCollection(pins: EventPin[]): FeatureCollection<Point, Ev
     features: pins.map((p) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
-      properties: p.pin ? { eventId: p.eventId, pinKey: p.pin.key } : { eventId: p.eventId },
+      properties: p.pin
+        ? { eventId: p.eventId, featured: p.featured, pinKey: p.pin.key }
+        : { eventId: p.eventId, featured: p.featured },
     })),
   };
 }
@@ -516,7 +586,7 @@ export function MapView({
         onViewportVenuesChange(null);
         return;
       }
-      const visible = map.queryRenderedFeatures({ layers: ['unclustered-point'] });
+      const visible = map.queryRenderedFeatures({ layers: VENUE_POINT_LAYERS });
       const ids = [...new Set(visible.map((f) => f.properties?.id as number).filter((id) => id != null))];
       onViewportVenuesChange(ids);
     });
@@ -526,11 +596,12 @@ export function MapView({
 
       map.addSource(SOURCE_ID, {
         type: 'geojson',
-        data: toFeatureCollection(venuesRef.current),
+        data: toFeatureCollection(venuesRef.current, false),
         cluster: true,
         clusterMaxZoom: 14,
         clusterRadius: 44,
       });
+      map.addSource(FEATURED_SOURCE_ID, { type: 'geojson', data: toFeatureCollection(venuesRef.current, true) });
 
       // Clusters — a single circle sized by how many venues it's standing in
       // for, matching the reference's tight bundle-of-dots look at city zoom
@@ -562,6 +633,10 @@ export function MapView({
       // A soft grounding shadow beneath each point, for a touch of lift
       // without adding visual weight — rendered first so the point layer
       // paints on top of it.
+      setStarImages(map, mapColors);
+      const notFeatured: mapboxgl.FilterSpecification = ['!=', ['get', 'featured'], true];
+      const isFeatured: mapboxgl.FilterSpecification = ['==', ['get', 'featured'], true];
+
       map.addLayer({
         id: 'unclustered-point-shadow',
         type: 'circle',
@@ -592,6 +667,18 @@ export function MapView({
           'circle-stroke-color': '#ffffff',
         },
       });
+      // Featured venues: a star in the same pin color (shadow baked into the
+      // image), from the unclustered source so it shows at every zoom.
+      map.addLayer({
+        id: 'featured-point',
+        type: 'symbol',
+        source: FEATURED_SOURCE_ID,
+        layout: {
+          'icon-image': FEATURED_VENUE_STAR,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+      });
 
       // One-off event locations — never clustered (counts are small, and
       // clicking one should always go straight to that one event, not a
@@ -601,7 +688,7 @@ export function MapView({
         id: 'event-point-shadow',
         type: 'circle',
         source: EVENT_SOURCE_ID,
-        filter: ['!', ['has', 'pinKey']],
+        filter: ['all', ['!', ['has', 'pinKey']], notFeatured],
         paint: {
           'circle-color': '#000000',
           'circle-opacity': 0.25,
@@ -614,13 +701,26 @@ export function MapView({
         id: 'event-point',
         type: 'circle',
         source: EVENT_SOURCE_ID,
-        filter: ['!', ['has', 'pinKey']],
+        filter: ['all', ['!', ['has', 'pinKey']], notFeatured],
         paint: {
           'circle-color': mapColors.eventPinColor,
           'circle-opacity': 0.9,
           'circle-radius': 5,
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
+        },
+      });
+      // Featured events: an amber star. Organizer custom pins still win
+      // (they're excluded here and drawn by event-custom-pin below).
+      map.addLayer({
+        id: 'event-featured-point',
+        type: 'symbol',
+        source: EVENT_SOURCE_ID,
+        filter: ['all', ['!', ['has', 'pinKey']], isFeatured],
+        layout: {
+          'icon-image': FEATURED_EVENT_STAR,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
         },
       });
 
@@ -641,7 +741,7 @@ export function MapView({
         },
       });
 
-      for (const layer of ['event-point', 'event-custom-pin']) {
+      for (const layer of EVENT_POINT_LAYERS) {
         map.on('click', layer, (e) => {
           if (isMapInteractionSuspended()) return;
           const eventId = e.features?.[0]?.properties?.eventId;
@@ -805,21 +905,23 @@ export function MapView({
         });
       });
 
-      map.on('click', 'unclustered-point', (e) => {
-        if (isMapInteractionSuspended()) return;
-        const id = e.features?.[0]?.properties?.id;
-        if (id == null) return;
-        const venue = venuesByIdRef.current.get(id);
-        if (!venue) return;
-        setHoverPreview(null);
-        const rect = new DOMRect(
-          e.point.x - CLICK_ORIGIN_SIZE / 2,
-          e.point.y - CLICK_ORIGIN_SIZE / 2,
-          CLICK_ORIGIN_SIZE,
-          CLICK_ORIGIN_SIZE
-        );
-        onPointClick(venue, rect);
-      });
+      for (const layer of VENUE_POINT_LAYERS) {
+        map.on('click', layer, (e) => {
+          if (isMapInteractionSuspended()) return;
+          const id = e.features?.[0]?.properties?.id;
+          if (id == null) return;
+          const venue = venuesByIdRef.current.get(id);
+          if (!venue) return;
+          setHoverPreview(null);
+          const rect = new DOMRect(
+            e.point.x - CLICK_ORIGIN_SIZE / 2,
+            e.point.y - CLICK_ORIGIN_SIZE / 2,
+            CLICK_ORIGIN_SIZE,
+            CLICK_ORIGIN_SIZE
+          );
+          onPointClick(venue, rect);
+        });
+      }
 
       // Hover cards are a mouse affordance. Phones fire emulated mousemove
       // on every tap, which would start the hover timer in a race with the
@@ -827,29 +929,31 @@ export function MapView({
       // devices skip hover cards entirely.
       const canHover = window.matchMedia('(hover: hover)').matches;
 
-      map.on('mousemove', 'unclustered-point', (e) => {
-        if (!canHover || isMapInteractionSuspended()) return;
-        // Moving over any pin means the mouse hasn't actually left the
-        // hover area — cancel a close that started on the way here (e.g.
-        // re-entering the same pin, or arriving at a different one).
-        cancelClose();
-        const feature = e.features?.[0];
-        const id = feature?.properties?.id as number | undefined;
-        if (id == null || hoveredIdRef.current === `venue:${id}`) return;
-        hoveredIdRef.current = `venue:${id}`;
-        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-        const point = { x: e.point.x, y: e.point.y };
-        const anchor = point.y < TOP_FLIP_THRESHOLD ? 'below' : 'above';
-        hoverTimerRef.current = setTimeout(() => {
-          const hoveredVenue = venuesByIdRef.current.get(id);
-          if (!hoveredVenue) return;
-          setHoverPreview({ kind: 'venue', venue: hoveredVenue, point, anchor });
-        }, HOVER_DELAY_MS);
-      });
+      for (const layer of VENUE_POINT_LAYERS) {
+        map.on('mousemove', layer, (e) => {
+          if (!canHover || isMapInteractionSuspended()) return;
+          // Moving over any pin means the mouse hasn't actually left the
+          // hover area — cancel a close that started on the way here (e.g.
+          // re-entering the same pin, or arriving at a different one).
+          cancelClose();
+          const feature = e.features?.[0];
+          const id = feature?.properties?.id as number | undefined;
+          if (id == null || hoveredIdRef.current === `venue:${id}`) return;
+          hoveredIdRef.current = `venue:${id}`;
+          if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+          const point = { x: e.point.x, y: e.point.y };
+          const anchor = point.y < TOP_FLIP_THRESHOLD ? 'below' : 'above';
+          hoverTimerRef.current = setTimeout(() => {
+            const hoveredVenue = venuesByIdRef.current.get(id);
+            if (!hoveredVenue) return;
+            setHoverPreview({ kind: 'venue', venue: hoveredVenue, point, anchor });
+          }, HOVER_DELAY_MS);
+        });
+      }
 
-      // Event pins (plain and organizer custom) get the same hover card
-      // behavior, with the event's own card.
-      for (const layer of ['event-point', 'event-custom-pin']) {
+      // Event pins (plain, featured and organizer custom) get the same hover
+      // card behavior, with the event's own card.
+      for (const layer of EVENT_POINT_LAYERS) {
         map.on('mousemove', layer, (e) => {
           if (!canHover || isMapInteractionSuspended()) return;
           cancelClose();
@@ -880,11 +984,11 @@ export function MapView({
         // with it instead of it vanishing the moment they leave the pin.
         scheduleClose();
       }
-      for (const layer of ['unclustered-point', 'event-point', 'event-custom-pin']) {
+      for (const layer of [...VENUE_POINT_LAYERS, ...EVENT_POINT_LAYERS]) {
         map.on('mouseleave', layer, handlePinMouseLeave);
       }
 
-      for (const layer of ['clusters', 'unclustered-point', 'event-point', 'event-custom-pin', 'route-line-alt']) {
+      for (const layer of ['clusters', ...VENUE_POINT_LAYERS, ...EVENT_POINT_LAYERS, 'route-line-alt']) {
         // Unguarded, these fight the draw tool's cursor: crossing a pin
         // mid-stroke would flip it to 'pointer' on enter and '' on leave,
         // stomping the paintbrush cursor set in handleStartDraw below.
@@ -1093,6 +1197,7 @@ export function MapView({
       map.setPaintProperty('cluster-count', 'text-color', colors.clusterTextColor);
       map.setPaintProperty('unclustered-point', 'circle-color', colors.pinColor);
       map.setPaintProperty('event-point', 'circle-color', colors.eventPinColor);
+      setStarImages(map, colors);
       map.setPaintProperty('draw-stroke-line', 'line-color', colors.drawColor);
       map.setPaintProperty('draw-polygon-fill', 'fill-color', colors.drawColor);
       map.setPaintProperty('draw-polygon-outline', 'line-color', colors.drawColor);
@@ -1130,8 +1235,8 @@ export function MapView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
-    const source = map.getSource(SOURCE_ID) as mapboxgl.GeoJSONSource | undefined;
-    source?.setData(toFeatureCollection(venues));
+    (map.getSource(SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(toFeatureCollection(venues, false));
+    (map.getSource(FEATURED_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(toFeatureCollection(venues, true));
   }, [venues]);
 
   useEffect(() => {

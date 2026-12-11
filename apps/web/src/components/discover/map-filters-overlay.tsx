@@ -12,9 +12,10 @@ import styles from './map-filters-overlay.module.css';
 
 const getCategoryId = (cat: CategoryMeta) => cat.id;
 
-export type DiscoverKindFilter = 'all' | 'events' | 'places';
+export type DiscoverKindFilter = 'featured' | 'all' | 'events' | 'places';
 
 const KIND_ITEMS = [
+  { key: 'featured', label: 'Featured' },
   { key: 'all', label: 'All' },
   { key: 'events', label: 'Events' },
   { key: 'places', label: 'Places' },
@@ -45,8 +46,8 @@ export function MapFiltersOverlay({
 }: MapFiltersOverlayProps) {
   const activeCategoryMeta = CATEGORIES.find((c) => c.id === activeCategory);
   const orderedCategories = useSortedByCategoryOrder(CATEGORIES, getCategoryId);
-  // On phones the search field shares its row with the kind toggle and is
-  // only ~150px wide — the full hint ran off the end of the field there.
+  // On phones the search field shares its row with the four-way kind
+  // toggle and is only ~100px wide, so the hint shrinks to one word there.
   const isPhone = useMediaQuery('(max-width: 640px)');
 
   return (
@@ -57,7 +58,7 @@ export function MapFiltersOverlay({
           <input
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={isPhone ? 'Search the map' : 'Search events, venues, neighborhoods'}
+            placeholder={isPhone ? 'Search' : 'Search events, venues, neighborhoods'}
             aria-label="Filter map"
           />
           {searchTerm ? (

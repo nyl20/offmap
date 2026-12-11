@@ -68,7 +68,8 @@
 }
 
 /* Phones: slimmer field padding and a compact kind toggle leave the search
-   field room for its text (it was ~80px wide at 375px). */
+   field room for its one-word hint next to the four-way toggle (~60px of
+   input at 375px). */
 @media (max-width: 640px) {
   .search {
     padding: 10px 12px;
@@ -77,7 +78,7 @@
 
   /* Beats segmented-toggle's .sm .item (0,2,0). */
   .topRow .kindToggle button {
-    padding: 7px 9px;
+    padding: 7px 8px;
   }
 }
 

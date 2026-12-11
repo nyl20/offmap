@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { MapPinIcon, MapTrifoldIcon } from '@phosphor-icons/react/ssr';
+import { MapPinIcon, MapTrifoldIcon, StarIcon } from '@phosphor-icons/react/ssr';
 
 import type { EventRow, EventWithVenueRow, VenueRow } from '@offmap/db';
 import {
@@ -280,9 +280,16 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   // "Events" mode narrows pins to venues currently hosting something nearby
   // — events don't have their own coordinates, a venue's location stands in
   // for its events, so this is the map-native reading of "just events".
+  // "Featured" narrows pins to is_featured venues, the stars (featured
+  // events are handled in eventPins below).
   const eventVenueIds = useMemo(() => new Set(nearbyEvents.map((e) => e.venue_id)), [nearbyEvents]);
   const visibleVenues = useMemo(
-    () => (kindFilter === 'events' ? baseFilteredVenues.filter((v) => eventVenueIds.has(v.id)) : baseFilteredVenues),
+    () =>
+      kindFilter === 'events'
+        ? baseFilteredVenues.filter((v) => eventVenueIds.has(v.id))
+        : kindFilter === 'featured'
+          ? baseFilteredVenues.filter((v) => v.is_featured)
+          : baseFilteredVenues,
     [kindFilter, baseFilteredVenues, eventVenueIds]
   );
 
@@ -420,6 +427,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     const searching = searchTerm.trim().length > 0;
 
     function matchesEvent(event: EventRow) {
+      if (kindFilter === 'featured' && !event.is_featured) return false;
       if (activeCategory && !event.categories.includes(activeCategory)) return false;
       if (activeSubcategory && !event.sub_categories.includes(activeSubcategory)) return false;
       const venue = allVenuesById.get(event.venue_id);
@@ -456,9 +464,9 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         // browsing). Capping to the 30 closest matches could silently drop
         // the very place being searched for if the map is centered
         // somewhere else and 30+ *other* matches happen to be closer.
-        return baseFilteredVenues.map(buildPlaceItem);
+        return visibleVenues.map(buildPlaceItem);
       }
-      const withDistance = baseFilteredVenues.map((v) => ({
+      const withDistance = visibleVenues.map((v) => ({
         venue: v,
         distance:
           mapCenter && v.latitude != null && v.longitude != null
@@ -473,10 +481,18 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       const focusIdSet = new Set(focusVenueIds ?? []);
       const places =
         kindFilter !== 'events'
-          ? baseFilteredVenues.filter((v) => focusIdSet.has(v.id)).map(buildPlaceItem)
+          ? visibleVenues.filter((v) => focusIdSet.has(v.id)).map(buildPlaceItem)
           : [];
+      // focusEvents only covers events at the focused (pinned) venues. In
+      // Featured mode those are featured venues, but a featured event can be
+      // at any venue, so also pull in the featured events around the map
+      // center (nearbyEvents), the same pool its star pin comes from.
+      const eventPool =
+        kindFilter === 'featured'
+          ? [...focusEvents, ...nearbyEvents.filter((e) => !focusEvents.some((f) => f.id === e.id))]
+          : focusEvents;
       const events =
-        kindFilter !== 'places' ? focusEvents.filter(matchesEvent).map((e) => buildEventItem(e, allVenuesById)) : [];
+        kindFilter !== 'places' ? eventPool.filter(matchesEvent).map((e) => buildEventItem(e, allVenuesById)) : [];
       return [...places, ...events];
     }
 
@@ -487,7 +503,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     panelMode,
     focusVenueIds,
     focusEvents,
-    baseFilteredVenues,
+    visibleVenues,
     mapCenter,
     nearbyEvents,
     activeCategory,
@@ -509,7 +525,9 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
           ? 'Nearby places'
           : kindFilter === 'events'
             ? 'Nearby events'
-            : 'Nearby';
+            : kindFilter === 'featured'
+              ? 'Featured nearby'
+              : 'Nearby';
   // Places resolve synchronously (client-side filter over the already-loaded
   // venues array) while events are fetched async — gated only on the async
   // flag, "Loading…" would keep hiding perfectly-ready place results for as
@@ -529,15 +547,22 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
   // venueIds — it would always show as a place pin already, never here.
   //
   // Organizer events with a custom pin (emoji / logo) are the exception:
-  // they always get their own branded pin, even at a permanent venue.
+  // they always get their own branded pin, even at a permanent venue. So
+  // are featured (is_featured) events: they get their own star pin, drawn
+  // on top of the venue's pin. In Featured mode only featured events get a
+  // pin, and always the star (an organizer's custom pin is dropped there,
+  // so that mode shows nothing but stars).
   const eventPins: EventPin[] = useMemo(() => {
     if (kindFilter === 'places') return [];
+    const featuredOnly = kindFilter === 'featured';
     const pins: EventPin[] = [];
     const seen = new Set<number>();
     for (const event of nearbyEvents) {
       if (seen.has(event.id)) continue;
-      const pin = event.organizer_id ? organizerPinStyles.get(event.organizer_id) : undefined;
-      if (!pin && venueIds.has(event.venue_id)) continue; // already shown as a permanent place pin
+      const featured = event.is_featured === true;
+      if (featuredOnly && !featured) continue;
+      const pin = !featuredOnly && event.organizer_id ? organizerPinStyles.get(event.organizer_id) : undefined;
+      if (!pin && !featured && venueIds.has(event.venue_id)) continue; // already shown as a permanent place pin
       const venue = allVenuesById.get(event.venue_id);
       if (!venue || venue.latitude == null || venue.longitude == null) continue;
       seen.add(event.id);
@@ -547,6 +572,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         lat: venue.latitude,
         lng: venue.longitude,
         title: event.title,
+        featured,
         pin,
         preview: {
           title: event.title,
@@ -595,11 +621,27 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
         onSubcategoryChange={setActiveSubcategory}
       />
       <NearbyPanel
-        icon={kindFilter === 'places' ? <MapPinIcon weight="regular" size={16} /> : <MapTrifoldIcon weight="regular" size={16} />}
+        icon={
+          kindFilter === 'places' ? (
+            <MapPinIcon weight="regular" size={16} />
+          ) : kindFilter === 'featured' ? (
+            <StarIcon weight="regular" size={16} />
+          ) : (
+            <MapTrifoldIcon weight="regular" size={16} />
+          )
+        }
         label={panelLabel}
         items={panelItems}
         loading={panelLoading}
-        emptyTitle={kindFilter === 'places' ? 'No places match here' : kindFilter === 'events' ? 'No upcoming events here' : 'Nothing matches here'}
+        emptyTitle={
+          kindFilter === 'places'
+            ? 'No places match here'
+            : kindFilter === 'events'
+              ? 'No upcoming events here'
+              : kindFilter === 'featured'
+                ? 'Nothing featured here'
+                : 'Nothing matches here'
+        }
         emptySubtitle={kindFilter === 'places' ? 'Try a different filter or search.' : 'Pan or zoom the map to look somewhere else.'}
         onClear={panelMode !== 'nearby' ? handleClearFocus : undefined}
         revealSignal={panelRevealSignal}
