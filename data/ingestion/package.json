@@ -30,6 +30,7 @@
     "purge-canceled-events": "node pipelines/purge-canceled-events.js",
     "reclassify-venues": "node pipelines/reclassify-venues.js",
     "set-venue-category": "node pipelines/set-venue-category.js",
+    "apply-venue-kinds": "node pipelines/apply-venue-kinds.js",
     "set-venue-host-only": "node pipelines/set-venue-host-only.js",
     "set-venue-closed": "node pipelines/set-venue-closed.js",
     "classify-venue-poi-types": "node pipelines/classify-venue-poi-types.js",

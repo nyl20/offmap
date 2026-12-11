@@ -5,6 +5,7 @@ import { geocodePendingVenues, backfillNeighborhoods, backfillAddressDetails } f
 import { enrichVenuesFromWebsite } from '../db/enrich-venues.js';
 import { checkVenueClosures } from '../db/venue-closure.js';
 import { classifyVenuePoiTypes } from '../db/venue-poi-type.js';
+import { enforceVenueKindCategories } from '../db/venue-kind-categories.js';
 import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
 import { removeCanceledEvent } from '../db/canceled-events.js';
 import * as reddit        from '../scrapers/reddit.js';
@@ -440,6 +441,14 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
     const poiResult = await runStage('classifyVenuePoiTypes', () => classifyVenuePoiTypes(db, { limit: 100 }));
     if (poiResult) console.log(`[runner] checked ${poiResult.checked}, matched ${poiResult.matched}, ${poiResult.hostOnly} are restaurants/cafés/bars to show as event locations`);
   }
+
+  // Categories from what kind of place a venue is (parks → Outdoors only,
+  // nightclubs lose a one-off book club's Talks, antique shops called
+  // "...Gallery" leave Visual Arts…). Strips what this run's events unioned
+  // onto event-only venues. After the POI check, which some rules read.
+  console.log('[runner] enforcing venue-kind categories…');
+  const kindResult = await runStage('enforceVenueKindCategories', () => enforceVenueKindCategories(db));
+  if (kindResult) console.log(`[runner] venue-kind categories changed on ${kindResult.changed} venue(s)`, kindResult.byRule);
 
   // Name-based "hosts events but isn't a place" flag — see recomputeVenueHostOnly.
   // Runs again after the merges below, since a merge can rename the winner.

@@ -28,6 +28,8 @@ export function classifyRow(row) {
     subCategoryHint: row.sub_category_hint,
     categoryHints: row.category_hints,
     fallbackCategoryHints: row.fallback_category_hints,
+    // No title = a venue listing (local-spots, museums), not an event.
+    venueOnly: row.title == null || String(row.title).trim() === '',
   });
 }
 

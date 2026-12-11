@@ -1,3 +1,4 @@
+import { CRAFT_NAME_RE, PERFORMANCE_NAME_RE } from './venue-kind.js';
 import { splitUSAddress } from './utils.js';
 import { queryOverpass } from './lib/overpass.js';
 import { isBlockedWebsite } from '../db/blocked-websites.js';
@@ -50,7 +51,18 @@ const SHOP_SUBCATEGORY = {
 function getCategory(tags) {
   if (tags.tourism === 'museum')           return { category: 'Museum', subCategory: null };     // → Visual Arts & Museums
   if (tags.tourism === 'gallery')          return { category: 'Gallery', subCategory: null };     // → Visual Arts & Museums
-  if (tags.amenity === 'arts_centre')      return { category: 'Art', subCategory: null };         // → Visual Arts & Museums
+  // OSM's arts_centre covers concert halls, performing-arts centres and
+  // pottery/paint studios as well as art spaces. Mapping all of them to
+  // 'Art' put Carnegie Hall, Symphony Space and Bklyn Clay in Visual Arts &
+  // Museums (2026-12-10 audit), so the name picks the bucket.
+  if (tags.amenity === 'arts_centre') {
+    const n = tags.name ?? '';
+    if (!/\b(galler(y|ies)|galerie|museum)\b/i.test(n)) {
+      if (CRAFT_NAME_RE.test(n))       return { category: 'Craft', subCategory: null };       // → Arts & Crafts
+      if (PERFORMANCE_NAME_RE.test(n)) return { category: 'Performance', subCategory: null }; // → Arts & Performance
+    }
+    return { category: 'Art', subCategory: null };                                          // → Visual Arts & Museums
+  }
   if (tags.craft && CRAFT_STUDIO_SUBCATEGORY[tags.craft]) return { category: 'Craft', subCategory: CRAFT_STUDIO_SUBCATEGORY[tags.craft] }; // → Arts & Crafts
   if (tags.craft && CRAFT_RETAIL_SUBCATEGORY[tags.craft]) return { category: 'Shop', subCategory: CRAFT_RETAIL_SUBCATEGORY[tags.craft] };  // → Shopping
   if (tags.shop)                           return { category: 'Shop', subCategory: SHOP_SUBCATEGORY[tags.shop] ?? null };    // → Shopping

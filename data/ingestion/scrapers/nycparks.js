@@ -18,28 +18,55 @@ export const HEADERS = {
   'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
 };
 
-// NYC Parks' own category taxonomy ("Shape Up NYC", "Basketball/Netball",
-// "Arts & Crafts", etc.) mapped down to the app's broader category set.
-// Order matters — checked in priority order against the full tag list, since
-// a single event commonly carries several overlapping tags (e.g. a rec-center
-// program tagged both "Sports" and "Arts & Crafts").
-const CATEGORY_MAP = [
-  ['Concert', 'Music'], ['Music', 'Music'], ['Dance', 'Music'],
-  ['Theater', 'Cultural'], ['Film', 'Film'], ['Movie', 'Film'],
-  ['Market', 'Market'], ['Food', 'Market'],
-  ['Garden', 'Nature'], ['Nature', 'Nature'], ['Wildlife', 'Nature'], ['Waterfront', 'Nature'],
-  ['Education', 'Education'], ['STEM', 'Education'], ['History', 'Education'],
-  ['Tour', 'Education'], ['Workshop', 'Education'],
-  ['Shape Up', 'Wellness'], ['Fitness', 'Wellness'], ['Exercise', 'Wellness'],
-  ['Sport', 'Wellness'], ['Basketball', 'Wellness'], ['Recreation', 'Wellness'],
-  ['Exhibit', 'Art'], ['Art', 'Art'], ['Craft', 'Art'],
-  ['Festival', 'Festival'],
-];
+// NYC Parks' own tags ("Shape Up NYC", "Arts & Crafts", "Urban Park
+// Rangers", …), each mapped EXACTLY to offmap categories. Passed to classify()
+// as category_hints, so an event carrying several tags gets each one's
+// category.
+//
+// This used to be a first-match substring scan to ONE label, which misfiled
+// a lot (2026-12-10 audit of 774 events):
+// - "Dance Classes / Exercise Classes" → Music.
+// - "Arts & Crafts" → 'Art' → Visual Arts & Museums, or Talks when
+//   "Workshop"/"Education" came first.
+// - "Recreation Center Programming" → Wellness for any rec-center craft.
+// - "Running/Jogging" → Community.
+// - "Food" → Shopping.
+// - The substring "Art" also matched "Martial Arts".
+// Tags absent here (Best for Kids, Seniors, Games, Accessible Activities,
+// Recreation Center Programming, Food, Winter Holidays, …) describe audience
+// or setting, not activity, so they add nothing.
+const FITNESS_TAGS = new Set([
+  'Fitness', 'Shape Up NYC', 'Exercise Classes', 'Outdoor Fitness', 'Yoga & Pilates Classes',
+  'Strength Training/Weightlifting', 'Running/Jogging', 'Sports', 'Basketball/Netball', 'Ice Skating',
+]);
+const TAG_CATEGORY = {
+  Concerts: 'Music', Music: 'Music',
+  Theater: 'Arts & Performance', Film: 'Arts & Performance', Movies: 'Arts & Performance',
+  'Arts & Crafts': 'Arts & Crafts',
+  Art: 'Visual Arts & Museums', Exhibits: 'Visual Arts & Museums',
+  Education: 'Talks & Education', 'STEM Classes': 'Talks & Education', History: 'Talks & Education',
+  Tours: 'Talks & Education', Talks: 'Talks & Education', Workshops: 'Talks & Education',
+  Nature: 'Outdoors & Nature', Wildlife: 'Outdoors & Nature', Birding: 'Outdoors & Nature',
+  Hiking: 'Outdoors & Nature', Gardening: 'Outdoors & Nature', 'Urban Park Rangers': 'Outdoors & Nature',
+  Waterfront: 'Outdoors & Nature', Astronomy: 'Outdoors & Nature', Fishing: 'Outdoors & Nature',
+  'Fall Foliage': 'Outdoors & Nature',
+  Volunteer: 'Community & Culture', "It's My Park": 'Community & Culture',
+  Festivals: 'Community & Culture', 'Community Input Meetings': 'Community & Culture',
+  Markets: 'Shopping', 'Farmers Markets': 'Shopping',
+};
 
-function mapCategory(labels) {
-  const joined = labels.join(' ');
-  const hit = CATEGORY_MAP.find(([k]) => joined.includes(k));
-  return hit?.[1] ?? 'Community';
+export function mapCategories(tags) {
+  const out = new Set();
+  const fitness = tags.some(t => FITNESS_TAGS.has(t));
+  if (fitness) out.add('Wellness');
+  for (const tag of tags) {
+    // A dance class next to fitness tags is a workout; otherwise it's dance.
+    if (tag === 'Dance' || tag === 'Dance Classes') out.add(fitness ? 'Wellness' : 'Arts & Performance');
+    // "Art" next to "Arts & Crafts" is the craft itself, not an exhibition.
+    else if (tag === 'Art' && tags.includes('Arts & Crafts')) continue;
+    else if (TAG_CATEGORY[tag]) out.add(TAG_CATEGORY[tag]);
+  }
+  return [...out];
 }
 
 // Most streetAddress values are a bare street segment ("Riverside Dr & W
@@ -156,7 +183,10 @@ function parseEvent($, el) {
     start_time:    start.toISOString(),
     end_time:      end && !isNaN(end) ? end.toISOString() : null,
     timezone:      'America/New_York',
-    category:      mapCategory(categories),
+    category:      null,
+    category_hints: mapCategories(categories),
+    // The old mapper's default, now only when no tag or keyword placed it.
+    fallback_category_hints: ['Community & Culture'],
     tags:          categories,
     description,
     price_text:    isFree ? 'Free' : null,

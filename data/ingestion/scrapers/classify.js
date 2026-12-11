@@ -41,6 +41,7 @@ const CATEGORY_ALIASES = {
   cultural: 'Community & Culture',
   festival: 'Community & Culture',
   film: 'Arts & Performance',
+  performance: 'Arts & Performance',
   community: 'Community & Culture',
   shop:      'Shopping',
   craft:     'Arts & Crafts',
@@ -111,7 +112,11 @@ const RULES = [
   { test: /\b(candle[- ]making|candle workshop|terrarium|wreath[- ]making|flower arranging|floral (design )?workshop|bouquet workshop|calligraphy|block printing (workshop|class)|printmaking (workshop|class|studio)|screen ?printing (workshop|class)|bookbinding|soap[- ]making|mosaic (workshop|class)|woodworking|leather ?(working|craft|workshop|class)|stained glass (workshop|class)|glassblowing|neon sign making|collage (workshop|night)|zine[- ]making|craft night|crafternoon|diy workshop)\b/, categories: ['Arts & Crafts'], subCategories: ['Craft Workshop'] },
 
   // Arts & Performance
-  { test: /\b(theater|theatre|play|musical)\b/, categories: ['Arts & Performance'], subCategories: ['Theater'] },
+  // Bare "play"/"musical" are not used here: "DJs play house", "a musical
+  // journey", "learn-and-play" and "McCarren Play Center" (a rec center whose
+  // name rides along) tagged ~50 club nights and gym classes as Theater
+  // (2026-12-10 audit). Only noun phrases that name a stage show count.
+  { test: /\b(theater|theatre|broadway|off-broadway|(a|the|new|one-act|stage|staged|original) (play|musical)|play reading|musicals)\b/, categories: ['Arts & Performance'], subCategories: ['Theater'] },
   { test: /\b(comedy show|stand-?up)\b/, categories: ['Arts & Performance'], subCategories: ['Comedy'] },
   { test: /\b(drag show|drag brunch|drag bingo)\b/, categories: ['Arts & Performance'], subCategories: ['Drag'] },
   { test: /\b(ballet|opera|dance performance)\b/, categories: ['Arts & Performance'], subCategories: ['Dance'] },
@@ -242,6 +247,23 @@ export function classify(fields) {
   if (!categories.size) {
     for (const hint of fields?.fallbackCategoryHints ?? []) {
       if (CATEGORIES.includes(hint)) categories.add(hint);
+    }
+  }
+
+  // Venue-only rows (OSM/museum listings: a venue name, no event title)
+  // whose source states what the place is: name keywords may refine that
+  // (a gallery's "Exhibit"), but may not add other top-level categories.
+  // "D&D Antique Gallery" (OSM shop=antiques) became Visual Arts & Museums
+  // from the word "gallery", and "Games Workshop" became Talks & Education
+  // from "workshop". The structured label is the better signal for a place.
+  if (fields?.venueOnly) {
+    const stated = new Set(fields?.categoryHints?.filter(h => CATEGORIES.includes(h)) ?? []);
+    if (alias) stated.add(alias);
+    if (stated.size) {
+      for (const c of [...categories]) if (!stated.has(c)) categories.delete(c);
+      for (const rule of allRules) {
+        if (rule.categories.every(c => !stated.has(c))) rule.subCategories.forEach(s => subCategories.delete(s));
+      }
     }
   }
 
