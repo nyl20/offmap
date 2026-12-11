@@ -137,6 +137,15 @@ type HoverPreview = { point: { x: number; y: number }; anchor: 'above' | 'below'
   | { kind: 'event'; pin: EventPin }
 );
 
+function previewKey(preview: HoverPreview): string {
+  return preview.kind === 'venue' ? `venue:${preview.venue.id}` : `event:${preview.pin.eventId}`;
+}
+
+// Half the preview card's width plus a small margin. A tapped pin near the
+// screen edge would otherwise put half the card off-screen, since phones
+// have no room to spare.
+const PREVIEW_EDGE_INSET = 118;
+
 // Custom organizer pins are canvas-drawn bitmaps registered with the map on
 // demand (styleimagemissing), since symbol text can't render color emoji
 // and logos are remote images.
@@ -496,6 +505,10 @@ export function MapView({
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
+  // Which pin's card is open, for the mount-once tap handlers: on touch,
+  // the first tap on a pin opens its card and a second tap on that same
+  // pin opens its page.
+  const previewKeyRef = useRef<string | null>(null);
 
   // The drawn area and the route being planned live in the discover session
   // store (lib/discover-session.ts), not in this component, so they survive
@@ -592,13 +605,22 @@ export function MapView({
     for (const p of eventPins) if (p.pin) pinStylesRef.current.set(p.pin.key, p.pin);
   }, [eventPins]);
 
+  useEffect(() => {
+    previewKeyRef.current = hoverPreview ? previewKey(hoverPreview) : null;
+  }, [hoverPreview]);
+
   // Dismiss the preview card on a click outside of it — deliberately not
   // stopping propagation, so an underlying map click (e.g. a different dot)
-  // still fires its own handler normally.
+  // still fires its own handler normally. Presses on the map itself are left
+  // to the map's click handlers (a pin swaps or opens the card, empty map
+  // closes it): closing here first would make a phone's second tap on the
+  // same pin look like a first tap and just reopen the card.
   useEffect(() => {
     if (!hoverPreview) return;
     function handlePointerDown(e: MouseEvent) {
-      if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (containerRef.current?.contains(target)) return;
+      if (anchorRef.current && !anchorRef.current.contains(target)) {
         setHoverPreview(null);
       }
     }
@@ -911,11 +933,50 @@ export function MapView({
           'symbol-sort-key': ['get', 'sort'],
         },
       });
+      // Hover cards are a mouse affordance. Phones fire emulated mousemove
+      // on every tap, which would start the hover timer in a race with the
+      // tap's own click, so touch-first devices skip hover cards — and get
+      // the card from a tap instead (previewOnTap below).
+      const canHover = window.matchMedia('(hover: hover)').matches;
+
+      // Touch only: the first tap on a pin opens its preview card, and
+      // returns true so the caller stops there; a second tap on the same pin
+      // (or a tap on the card) goes on to open the page. While a route is
+      // being planned the pin opens the planner's own "Add to route" card
+      // instead, so this steps aside.
+      function previewOnTap(next: HoverPreview): boolean {
+        if (canHover || getDiscoverSession().route) return false;
+        const key = previewKey(next);
+        if (previewKeyRef.current === key) return false;
+        cancelClose();
+        previewKeyRef.current = key;
+        const width = map.getContainer().clientWidth;
+        const x =
+          width > PREVIEW_EDGE_INSET * 2
+            ? Math.min(Math.max(next.point.x, PREVIEW_EDGE_INSET), width - PREVIEW_EDGE_INSET)
+            : width / 2;
+        setHoverPreview({ ...next, point: { x, y: next.point.y } });
+        return true;
+      }
+
+      function tapPoint(e: mapboxgl.MapMouseEvent) {
+        const point = { x: e.point.x, y: e.point.y };
+        return { point, anchor: point.y < TOP_FLIP_THRESHOLD ? ('below' as const) : ('above' as const) };
+      }
+
       map.on('click', SAVED_PIN_LAYER, (e) => {
         if (isMapInteractionSuspended()) return;
         const key = e.features?.[0]?.properties?.key as string | undefined;
         const saved = key ? savedPinsByKeyRef.current.get(key) : undefined;
         if (!saved) return;
+        if (
+          previewOnTap(
+            saved.kind === 'venue'
+              ? { kind: 'venue', venue: saved.venue, ...tapPoint(e) }
+              : { kind: 'event', pin: saved.pin, ...tapPoint(e) }
+          )
+        )
+          return;
         setHoverPreview(null);
         if (saved.kind === 'event') {
           onEventPinClick(saved.pin.eventId);
@@ -932,6 +993,8 @@ export function MapView({
           if (isMapInteractionSuspended()) return;
           const eventId = e.features?.[0]?.properties?.eventId;
           if (eventId == null) return;
+          const pin = eventPinsByIdRef.current.get(eventId);
+          if (pin && previewOnTap({ kind: 'event', pin, ...tapPoint(e) })) return;
           setHoverPreview(null);
           onEventPinClick(eventId);
         });
@@ -1054,9 +1117,15 @@ export function MapView({
       // existing venue pin or cluster (those handlers no-op during a pick
       // via isMapInteractionSuspended, same as they already do mid-draw).
       map.on('click', (e) => {
-        if (!pickingRef.current) return;
-        setPicking(false);
-        resolveMapPick({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+        if (pickingRef.current) {
+          setPicking(false);
+          resolveMapPick({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+          return;
+        }
+        // A click on empty map closes the preview card (a pin's own handler
+        // takes care of clicks on pins).
+        const pinLayers = ['clusters', ...VENUE_POINT_LAYERS, ...EVENT_POINT_LAYERS, SAVED_PIN_LAYER].filter((id) => map.getLayer(id));
+        if (map.queryRenderedFeatures(e.point, { layers: pinLayers }).length === 0) setHoverPreview(null);
       });
 
       map.on('click', 'clusters', (e) => {
@@ -1086,6 +1155,7 @@ export function MapView({
           if (id == null) return;
           const venue = venuesByIdRef.current.get(id);
           if (!venue) return;
+          if (previewOnTap({ kind: 'venue', venue, ...tapPoint(e) })) return;
           setHoverPreview(null);
           const rect = new DOMRect(
             e.point.x - CLICK_ORIGIN_SIZE / 2,
@@ -1096,12 +1166,6 @@ export function MapView({
           onPointClick(venue, rect);
         });
       }
-
-      // Hover cards are a mouse affordance. Phones fire emulated mousemove
-      // on every tap, which would start the hover timer in a race with the
-      // tap's own click (that opens the pin directly), so touch-first
-      // devices skip hover cards entirely.
-      const canHover = window.matchMedia('(hover: hover)').matches;
 
       for (const layer of VENUE_POINT_LAYERS) {
         map.on('mousemove', layer, (e) => {
@@ -1166,6 +1230,9 @@ export function MapView({
       });
 
       function handlePinMouseLeave() {
+        // Phones fire emulated mouse events on each tap; without this the
+        // next tap anywhere would start closing a tapped-open card.
+        if (!canHover) return;
         hoveredIdRef.current = null;
         if (hoverTimerRef.current) {
           clearTimeout(hoverTimerRef.current);

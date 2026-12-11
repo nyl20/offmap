@@ -4,6 +4,7 @@ import { useEffect, type AnchorHTMLAttributes } from 'react';
 import type { EventInteractionKind } from '@offmap/db';
 
 import { LinkButton } from '@/components/ui/button';
+import { ExternalLink } from '@/components/ui/external-link';
 import { track } from '@/lib/tracking';
 
 /** Records one 'view' for this event when mounted (deduped per visitor per day server-side). */
@@ -21,8 +22,9 @@ type TrackedLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
 
 /** A plain <a> that records a click of `kind` before the browser follows it. */
 export function TrackedLink({ eventId, kind, onClick, ...props }: TrackedLinkProps) {
+  const Anchor = props.target === '_blank' ? ExternalLink : 'a';
   return (
-    <a
+    <Anchor
       {...props}
       onClick={(e) => {
         track(eventId, kind);

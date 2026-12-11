@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { CameraPlusIcon, CaretLeftIcon, CaretRightIcon } from '@phosphor-icons/react/ssr';
 
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Pill } from '@/components/ui/pill';
 import { getBrowserSupabase } from '@/lib/supabase/client';
-import { PhotoLightbox } from './photo-lightbox';
+import { PhotoLightbox, usePhotoDeleted } from './photo-lightbox';
 import styles from './photo-gallery.module.css';
 import { usePhotoUpload } from './use-photo-upload';
 
@@ -26,6 +26,7 @@ const SCROLL_STEP_PX = 320;
 export function PhotoGallery({ kind, id, name }: PhotoGalleryProps) {
   const [photos, setPhotos] = useState<PhotoWithUploaderRow[] | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<PhotoWithUploaderRow | null>(null);
+  usePhotoDeleted(useCallback((photoId: number) => setPhotos((prev) => prev?.filter((p) => p.id !== photoId) ?? prev), []));
   const railRef = useRef<HTMLDivElement>(null);
   const target: ReviewTarget = kind === 'venue' ? { venueId: id } : { eventId: id };
 

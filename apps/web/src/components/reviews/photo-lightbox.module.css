@@ -87,6 +87,56 @@
   color: var(--color-text-tertiary);
 }
 
+.deleteBtn,
+.confirmNo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.deleteBtn:hover {
+  color: var(--color-coral);
+}
+
+.confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.confirmYes {
+  padding: 5px 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-coral);
+  color: #fffdf6;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.confirmYes:disabled,
+.confirmNo:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.deleteError {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-coral);
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

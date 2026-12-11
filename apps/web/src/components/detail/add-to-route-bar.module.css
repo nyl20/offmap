@@ -1,12 +1,47 @@
+/* Outer grid row collapses from 1fr to 0fr when the bar is dismissed, so
+   the page content below slides up instead of jumping. */
+.wrap {
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-bottom: 16px;
+  transition:
+    grid-template-rows 0.26s cubic-bezier(0.32, 0.72, 0, 1),
+    margin-bottom 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.wrapLeaving {
+  grid-template-rows: 0fr;
+  margin-bottom: 0;
+}
+
+.clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 16px;
-  padding: 10px 10px 10px 14px;
+  /* Bottom padding leaves room for the swipe handle. */
+  padding: 10px 10px 18px 14px;
   border-radius: var(--radius-lg);
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
+  transition:
+    transform 0.26s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.26s ease;
+}
+
+/* Finger-follow while swiping: no easing lag. */
+.barDragging {
+  transition: none;
+}
+
+.barLeaving {
+  transform: translateY(-100%);
+  opacity: 0;
 }
 
 .icon {
@@ -38,10 +73,43 @@
   color: var(--color-text-secondary);
 }
 
-.bar > button {
+.bar > button:not(.handle) {
   flex: none;
   padding: 11px 14px;
   white-space: nowrap;
+}
+
+/* The grab handle at the bottom center: shows the bar can be swiped away,
+   and is itself a tap target that hides it. The button is much larger than
+   the visible pill so it's easy to hit with a thumb. */
+.handle {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.handleBar {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-text-tertiary);
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+.handle:hover .handleBar,
+.handle:focus-visible .handleBar {
+  opacity: 0.9;
 }
 
 /* Narrow phones: the button drops under the text, full width. */
@@ -50,7 +118,14 @@
     flex-wrap: wrap;
   }
 
-  .bar > button {
+  .bar > button:not(.handle) {
     flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrap,
+  .bar {
+    transition: none;
   }
 }

@@ -5,6 +5,7 @@ import { DEFAULT_MARKET_SLUG, MARKETS } from '@offmap/shared';
 
 import { downloadIcs, googleCalendarUrl, type CalendarEvent } from '@/lib/ics';
 import { marketForPoint } from '@/lib/market-for-point';
+import { ExternalLink } from '@/components/ui/external-link';
 import styles from './add-to-calendar.module.css';
 
 type AddToCalendarProps = {
@@ -22,10 +23,10 @@ export function AddToCalendar({ event, point }: AddToCalendarProps) {
         <CalendarPlusIcon weight="regular" size={15} />
         Add to calendar
       </button>
-      <a className={styles.link} href={googleCalendarUrl(event, timeZone)} target="_blank" rel="noopener noreferrer">
+      <ExternalLink className={styles.link} href={googleCalendarUrl(event, timeZone)}>
         <GoogleLogoIcon weight="bold" size={13} />
         Google Calendar
-      </a>
+      </ExternalLink>
     </div>
   );
 }

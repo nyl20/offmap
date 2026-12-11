@@ -1,5 +1,6 @@
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes } from 'react';
 
+import { ExternalLink } from './external-link';
 import styles from './button.module.css';
 
 type Variant = 'primary' | 'secondary';
@@ -22,6 +23,9 @@ type LinkButtonProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
   block?: boolean;
 };
 
+// New-tab links go through ExternalLink, which keeps them working in phone
+// apps' built-in browsers (see external-link.tsx).
 export function LinkButton({ variant = 'primary', block = false, className, ...props }: LinkButtonProps) {
-  return <a className={`${classes(variant, block)} ${className ?? ''}`} {...props} />;
+  const Anchor = props.target === '_blank' ? ExternalLink : 'a';
+  return <Anchor className={`${classes(variant, block)} ${className ?? ''}`} {...props} />;
 }

@@ -51,6 +51,10 @@ export type RoutePlan = {
   name: string | null;
   /** Ask the map to frame every stop once (set when a saved route opens). */
   fitPending?: boolean;
+  /** The "Add to route" bar on venue/event pages was swiped away. The plan
+   * itself stays; the bar comes back once the planner is open on the map
+   * again (RoutePlannerPanel calls showRouteBar on mount). */
+  barHidden?: boolean;
 };
 
 export type DrawnArea = { market: MarketSlug; ring: { lat: number; lng: number }[] };
@@ -206,6 +210,14 @@ export function clearRoutePlan() {
 
 export function updateRoutePlan(fn: (plan: RoutePlan) => RoutePlan) {
   update((s) => (s.route ? { ...s, route: fn(s.route) } : s));
+}
+
+export function hideRouteBar() {
+  updateRoutePlan((plan) => (plan.barHidden ? plan : { ...plan, barHidden: true }));
+}
+
+export function showRouteBar() {
+  updateRoutePlan((plan) => (plan.barHidden ? { ...plan, barHidden: false } : plan));
 }
 
 export type AddStopResult = 'added' | 'duplicate' | 'full';

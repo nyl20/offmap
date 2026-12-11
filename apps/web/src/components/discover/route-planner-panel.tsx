@@ -26,6 +26,7 @@ import {
   removeRouteStop,
   routeRequestKey,
   selectedRoute,
+  showRouteBar,
   updateRoutePlan,
   type RoutePlan,
 } from '@/lib/discover-session';
@@ -72,6 +73,12 @@ export function RoutePlannerPanel({ plan, venues, picking, onPickingChange, onCl
   const [menuKey, setMenuKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [save, setSave] = useState<SaveState>({ step: 'idle' });
+
+  // Back on the map with the planner open: a swiped-away "Add to route" bar
+  // (add-to-route-bar.tsx) shows again on the next venue/event page.
+  useEffect(() => {
+    showRouteBar();
+  }, []);
   // Phone only: while the stop search has focus the sheet becomes a
   // full-height overlay pinned to the *visible* viewport, so the on-screen
   // keyboard can't cover the input or its suggestions.

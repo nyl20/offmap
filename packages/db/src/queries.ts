@@ -885,6 +885,19 @@ export async function insertPhoto(supabase: SupabaseClient, input: InsertPhotoIn
   return data as PhotoRow;
 }
 
+// Uploader-only, enforced by the "Users manage own photos" RLS policy (and
+// the Storage policy keyed on the path's uploader segment). The row goes
+// first: once it's gone the photo is off every page, and its likes/comments/
+// reports cascade with it. The file is removed after — if that step fails
+// the photo is already unreachable, so it only logs, never throws.
+export async function deletePhoto(supabase: SupabaseClient, photo: Pick<PhotoRow, 'id' | 'storage_path'>): Promise<void> {
+  const { data, error } = await supabase.from('venue_event_photos').delete().eq('id', photo.id).select('id');
+  if (error) throw new Error(`deletePhoto failed: ${error.message}`);
+  if (!data || data.length === 0) throw new Error('deletePhoto failed: you can only delete photos you uploaded.');
+  const { error: storageError } = await supabase.storage.from('user-photos').remove([photo.storage_path]);
+  if (storageError) console.error(`deletePhoto: row removed but file cleanup failed: ${storageError.message}`);
+}
+
 // =================================================== content_reports ====
 // Insert-only from the client — no corresponding getter, RLS has no select
 // policy for this table (see the migration). Reviewed via Studio/SQL.

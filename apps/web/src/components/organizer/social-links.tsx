@@ -12,6 +12,7 @@ import {
 } from '@phosphor-icons/react/ssr';
 import type { OrganizerSocialLink, SocialPlatformId } from '@offmap/shared';
 
+import { ExternalLink } from '@/components/ui/external-link';
 import { track } from '@/lib/tracking';
 import styles from './social-links.module.css';
 
@@ -40,9 +41,8 @@ export function SocialLinks({ links, eventId, variant = 'chips' }: SocialLinksPr
     <ul className={`${styles.list} ${variant === 'icons' ? styles.iconsOnly : ''}`}>
       {links.map((link) => (
         <li key={link.id}>
-          <a
+          <ExternalLink
             href={link.url}
-            target="_blank"
             rel="noopener noreferrer"
             className={styles.link}
             aria-label={`${link.label}: ${link.display}`}
@@ -51,7 +51,7 @@ export function SocialLinks({ links, eventId, variant = 'chips' }: SocialLinksPr
           >
             {ICONS[link.id]}
             {variant === 'chips' ? <span>{link.id === 'instagram' || link.id === 'tiktok' ? link.display : link.label}</span> : null}
-          </a>
+          </ExternalLink>
         </li>
       ))}
     </ul>

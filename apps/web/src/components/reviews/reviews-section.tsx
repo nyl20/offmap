@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth-context';
 import { getBrowserSupabase } from '@/lib/supabase/client';
 import { uploadPhotos } from '@/lib/upload-photo';
-import { PhotoLightbox } from './photo-lightbox';
+import { PhotoLightbox, usePhotoDeleted } from './photo-lightbox';
 import { ReportButton } from './report-button';
 import { StarRating } from './star-rating';
 import styles from './reviews-section.module.css';
@@ -40,6 +40,7 @@ export function ReviewsSection({ kind, id }: ReviewsSectionProps) {
   const [reviews, setReviews] = useState<ReviewRow[] | null>(null);
   const [photos, setPhotos] = useState<PhotoWithUploaderRow[]>([]);
   const [lightboxPhoto, setLightboxPhoto] = useState<PhotoWithUploaderRow | null>(null);
+  usePhotoDeleted(useCallback((photoId: number) => setPhotos((prev) => prev.filter((p) => p.id !== photoId)), []));
   const [editing, setEditing] = useState(false);
   const [draftRating, setDraftRating] = useState(5);
   const [draftBody, setDraftBody] = useState('');
