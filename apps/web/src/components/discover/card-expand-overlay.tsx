@@ -22,6 +22,10 @@ const EXPAND_MS = 420;
 // assembling.
 const HOLD_MS = 90;
 const FADE_MS = 280;
+// Upper bound on waiting for the destination page once the expand finishes.
+// Past this the navigation has most likely failed or been abandoned, so the
+// overlay gets out of the way rather than covering the screen forever.
+const MAX_WAIT_MS = 8000;
 
 const HEADER_HEIGHT = 72;
 const CONTAINER_MAX_WIDTH = 1280;
@@ -46,10 +50,13 @@ export type CardExpandTarget = { venue: VenueRow; originRect: DOMRect };
 
 type CardExpandOverlayProps = {
   target: CardExpandTarget;
+  // True once the router has committed the destination page. The overlay
+  // holds fully opaque until then, however long the server render takes.
+  arrived: boolean;
   onFinished: () => void;
 };
 
-export function CardExpandOverlay({ target, onFinished }: CardExpandOverlayProps) {
+export function CardExpandOverlay({ target, arrived, onFinished }: CardExpandOverlayProps) {
   const { venue, originRect } = target;
   const elRef = useRef<HTMLDivElement | null>(null);
   const [phase, setPhase] = useState<'invert' | 'expand' | 'hold' | 'fade'>('invert');
@@ -112,9 +119,27 @@ export function CardExpandOverlay({ target, onFinished }: CardExpandOverlayProps
 
   useEffect(() => {
     if (phase !== 'hold') return;
-    const timer = setTimeout(() => setPhase('fade'), HOLD_MS);
-    return () => clearTimeout(timer);
-  }, [phase]);
+    // Not there yet: keep covering the old page. Re-runs when `arrived`
+    // flips; the safety timer only fires if it never does.
+    if (!arrived) {
+      const safety = setTimeout(() => setPhase('fade'), MAX_WAIT_MS);
+      return () => clearTimeout(safety);
+    }
+    // Arrived: the new page is committed, but give it a couple of frames
+    // (plus the short hold) to actually paint before revealing it.
+    let raf2 = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        timer = setTimeout(() => setPhase('fade'), HOLD_MS);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      if (timer) clearTimeout(timer);
+    };
+  }, [phase, arrived]);
 
   useEffect(() => {
     if (phase !== 'fade') return;

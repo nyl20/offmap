@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useState } from 'react';
+import { usePathname } from 'next/navigation';
 
 import type { VenueRow } from '@offmap/db';
 
@@ -21,16 +22,33 @@ const PageTransitionContext = createContext<PageTransitionContextValue | null>(n
 // actual source of the transition feeling jarring, not just an insufficient
 // backdrop.
 export function PageTransitionProvider({ children }: { children: React.ReactNode }) {
-  const [target, setTarget] = useState<CardExpandTarget | null>(null);
+  const pathname = usePathname();
+  const [target, setTarget] = useState<(CardExpandTarget & { fromPath: string }) | null>(null);
 
-  const startExpand = useCallback((venue: VenueRow, originRect: DOMRect) => {
-    setTarget({ venue, originRect });
-  }, []);
+  // `fromPath` is the page the tap happened on. The overlay must not fade
+  // until the route has actually changed: the venue page is server-rendered
+  // (several Supabase queries), and when it took longer than the expand
+  // animation the overlay used to fade on a fixed timer and reveal the
+  // still-mounted map underneath, then the detail page popped in on top —
+  // the "details → map flash → details" glitch. There's no loading.tsx on
+  // these routes, so usePathname only changes in the same commit that swaps
+  // in the new page.
+  const startExpand = useCallback(
+    (venue: VenueRow, originRect: DOMRect) => {
+      setTarget({ venue, originRect, fromPath: pathname });
+    },
+    [pathname]
+  );
+  const handleFinished = useCallback(() => setTarget(null), []);
 
   return (
     <PageTransitionContext.Provider value={{ startExpand }}>
       {children}
-      {target ? <CardExpandOverlay target={target} onFinished={() => setTarget(null)} /> : null}
+      {target ? <CardExpandOverlay
+          target={target}
+          arrived={pathname !== target.fromPath}
+          onFinished={handleFinished}
+        /> : null}
     </PageTransitionContext.Provider>
   );
 }
