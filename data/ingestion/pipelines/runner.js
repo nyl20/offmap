@@ -5,6 +5,7 @@ import { geocodePendingVenues, backfillNeighborhoods, backfillAddressDetails } f
 import { enrichVenuesFromWebsite } from '../db/enrich-venues.js';
 import { checkVenueClosures } from '../db/venue-closure.js';
 import { classifyVenuePoiTypes } from '../db/venue-poi-type.js';
+import { enrichBareVenues } from '../db/venue-bare-enrich.js';
 import { enforceVenueKindCategories } from '../db/venue-kind-categories.js';
 import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
 import { removeCanceledEvent } from '../db/canceled-events.js';
@@ -440,6 +441,13 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
     console.log('[runner] checking business types of event-derived places…');
     const poiResult = await runStage('classifyVenuePoiTypes', () => classifyVenuePoiTypes(db, { limit: 100 }));
     if (poiResult) console.log(`[runner] checked ${poiResult.checked}, matched ${poiResult.matched}, ${poiResult.hostOnly} are restaurants/cafés/bars to show as event locations`);
+
+    // Places with nothing but a name and a pin (OSM shops/galleries): fill
+    // website/phone/hours from Mapbox, rename "Books"-style generic names,
+    // hide non-places. 100 per run. See db/venue-bare-enrich.js.
+    console.log('[runner] enriching bare places…');
+    const bare = await runStage('enrichBareVenues', () => enrichBareVenues(db, { limit: 100, commit: true }));
+    if (bare) console.log(`[runner] checked ${bare.length} bare place(s): ${bare.filter(r => r.how).length} matched, ${bare.filter(r => r.update.name).length} renamed, ${bare.filter(r => r.hide).length} hidden`);
   }
 
   // Categories from what kind of place a venue is (parks → Outdoors only,

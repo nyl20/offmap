@@ -462,6 +462,11 @@ export async function searchPoiByName(name, marketSlug, token) {
         // ["bar","nightlife"], ["event_space","services"]. Read by
         // db/venue-poi-type.js.
         poiCategoryIds: p.poi_category_ids ?? [],
+        // Contact details Mapbox holds for the business, when it has them.
+        // Read by db/venue-bare-enrich.js.
+        website: p.metadata?.website ?? null,
+        phone: p.metadata?.phone ?? null,
+        openHours: p.metadata?.open_hours ?? null,
       };
     });
 }

@@ -34,6 +34,7 @@
     "set-venue-host-only": "node pipelines/set-venue-host-only.js",
     "set-venue-closed": "node pipelines/set-venue-closed.js",
     "classify-venue-poi-types": "node pipelines/classify-venue-poi-types.js",
+    "enrich-bare-venues": "node pipelines/enrich-bare-venues.js",
     "repoint-nycparks-rooms": "node pipelines/repoint-nycparks-rooms.js",
     "repoint-luma-venues": "node pipelines/repoint-luma-venues.js",
     "classify-uncategorized-events": "node pipelines/classify-uncategorized-events.js",
