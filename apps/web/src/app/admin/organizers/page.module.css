@@ -1,5 +1,8 @@
 .page {
-  padding: 32px 0 96px;
+  /* Top/bottom only — a `padding: X 0 Y` shorthand here zeroed the global
+     .container's side padding, so on phones content ran edge to edge. */
+  padding-top: 32px;
+  padding-bottom: 96px;
 }
 
 .title {

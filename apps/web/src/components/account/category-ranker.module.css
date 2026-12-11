@@ -24,8 +24,19 @@
   cursor: grabbing;
 }
 
+.listDragging {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Follows the pointer (inline transform) above its neighbours. */
 .dragging {
-  opacity: 0.45;
+  position: relative;
+  z-index: 2;
+  opacity: 0.9;
+  cursor: grabbing;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  transition: box-shadow 0.15s ease;
 }
 
 .dropTarget {
@@ -33,9 +44,18 @@
   box-shadow: 0 0 0 3px var(--color-mint-soft);
 }
 
+/* The drag grip — on touch, the only place a drag starts, so the rest of
+   the list scrolls normally. Padded out (with matching negative margin, so
+   the row's layout doesn't shift) into a finger-sized target. */
 .handle {
   display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 8px 0 6px;
+  margin: -8px -6px -8px -6px;
   color: var(--color-text-tertiary);
+  cursor: grab;
+  touch-action: none;
 }
 
 .rank {
@@ -57,14 +77,15 @@
   color: var(--color-text-secondary);
 }
 
+/* Wraps rather than truncating — on a phone, names like "Community &
+   Culture" were cut to "Community & C…". */
 .label {
   flex: 1;
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .controls {

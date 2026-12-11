@@ -821,8 +821,14 @@ export function MapView({
         onPointClick(venue, rect);
       });
 
+      // Hover cards are a mouse affordance. Phones fire emulated mousemove
+      // on every tap, which would start the hover timer in a race with the
+      // tap's own click (that opens the pin directly), so touch-first
+      // devices skip hover cards entirely.
+      const canHover = window.matchMedia('(hover: hover)').matches;
+
       map.on('mousemove', 'unclustered-point', (e) => {
-        if (isMapInteractionSuspended()) return;
+        if (!canHover || isMapInteractionSuspended()) return;
         // Moving over any pin means the mouse hasn't actually left the
         // hover area — cancel a close that started on the way here (e.g.
         // re-entering the same pin, or arriving at a different one).
@@ -845,7 +851,7 @@ export function MapView({
       // behavior, with the event's own card.
       for (const layer of ['event-point', 'event-custom-pin']) {
         map.on('mousemove', layer, (e) => {
-          if (isMapInteractionSuspended()) return;
+          if (!canHover || isMapInteractionSuspended()) return;
           cancelClose();
           const id = e.features?.[0]?.properties?.eventId as number | undefined;
           if (id == null || hoveredIdRef.current === `event:${id}`) return;
@@ -922,7 +928,7 @@ export function MapView({
       });
     }
 
-    function handleDrawMouseMove(e: mapboxgl.MapMouseEvent) {
+    function handleDrawMouseMove(e: mapboxgl.MapMouseEvent | mapboxgl.MapTouchEvent) {
       drawPathRef.current.push({ lng: e.lngLat.lng, lat: e.lngLat.lat });
       // Raw mousemove can fire well above 60/s during a fast drag —
       // coalesce redraws to one per animation frame instead of jank.
@@ -935,6 +941,9 @@ export function MapView({
       map.off('mousemove', handleDrawMouseMove);
       map.off('mouseup', handleDrawMouseUp);
       window.removeEventListener('mouseup', handleWindowMouseUp);
+      map.off('touchmove', handleDrawTouchMove);
+      map.off('touchend', handleDrawMouseUp);
+      map.off('touchcancel', handleDrawTouchCancel);
       if (drawRafRef.current != null) {
         cancelAnimationFrame(drawRafRef.current);
         drawRafRef.current = null;
@@ -949,6 +958,7 @@ export function MapView({
       map.getCanvas().style.cursor = '';
       document.removeEventListener('keydown', handleDrawEscape);
       map.off('mousedown', handleDrawMouseDown);
+      map.off('touchstart', handleDrawTouchStart);
       setDrawMode('idle');
     }
 
@@ -979,6 +989,7 @@ export function MapView({
       map.getCanvas().style.cursor = '';
       document.removeEventListener('keydown', handleDrawEscape);
       map.off('mousedown', handleDrawMouseDown);
+      map.off('touchstart', handleDrawTouchStart);
       setDrawMode('active');
       onSpatialFilterChange({ kind: 'polygon', ring: closedRing });
     }
@@ -1002,6 +1013,37 @@ export function MapView({
       window.addEventListener('mouseup', handleWindowMouseUp, { once: true });
     }
 
+    // Touch: phones never send the mouse events above for a finger drag
+    // (and a single-finger drag would otherwise pan the map), so strokes
+    // need their own touch listeners. Touch events stay targeted at the
+    // canvas even when the finger slides off it, so no window fallback is
+    // needed. Multi-finger touches are left alone (pinch-zoom still works
+    // while the tool is armed).
+    function handleDrawTouchStart(e: mapboxgl.MapTouchEvent) {
+      if (e.points.length !== 1) return;
+      e.preventDefault(); // stops Mapbox's own touch handling
+      e.originalEvent.preventDefault(); // and the browser's emulated mouse events
+      drawPathRef.current = [{ lng: e.lngLat.lng, lat: e.lngLat.lat }];
+      map.on('touchmove', handleDrawTouchMove);
+      map.on('touchend', handleDrawMouseUp);
+      map.on('touchcancel', handleDrawTouchCancel);
+    }
+
+    function handleDrawTouchMove(e: mapboxgl.MapTouchEvent) {
+      if (e.points.length !== 1) return;
+      e.preventDefault();
+      handleDrawMouseMove(e);
+    }
+
+    function handleDrawTouchCancel() {
+      // The OS took the touch away (e.g. a system gesture) — drop the
+      // half-drawn stroke but stay armed so the user can try again.
+      teardownStrokeListeners();
+      map.dragPan.disable();
+      drawPathRef.current = [];
+      clearDrawLayer();
+    }
+
     function handleDrawEscape(e: KeyboardEvent) {
       if (e.key !== 'Escape' || drawModeRef.current !== 'drawing') return;
       cancelStrokeToIdle();
@@ -1015,6 +1057,7 @@ export function MapView({
       map.dragPan.disable();
       map.getCanvas().style.cursor = PAINTBRUSH_CURSOR;
       map.on('mousedown', handleDrawMouseDown);
+      map.on('touchstart', handleDrawTouchStart);
       document.addEventListener('keydown', handleDrawEscape);
       drawPathRef.current = [];
       setDrawMode('drawing');
@@ -1027,6 +1070,7 @@ export function MapView({
       map.getCanvas().style.cursor = '';
       document.removeEventListener('keydown', handleDrawEscape);
       map.off('mousedown', handleDrawMouseDown);
+      map.off('touchstart', handleDrawTouchStart);
       setDrawMode('idle');
       onSpatialFilterChange(null);
     }
@@ -1223,6 +1267,14 @@ export function MapView({
           },
         ]}
       />
+      {drawMode === 'drawing' ? (
+        // The paintbrush cursor is desktop's only sign the tool is armed —
+        // touch has no cursor, so say it in words for everyone.
+        <div className={styles.drawHint} role="status">
+          <span className={styles.drawHintTouch}>Drag a finger around an area to filter the map</span>
+          <span className={styles.drawHintMouse}>Click and drag around an area · Esc to cancel</span>
+        </div>
+      ) : null}
       {routePopupOpen ? (
         <RoutePlannerPopup
           onClose={handleRoutePopupClose}

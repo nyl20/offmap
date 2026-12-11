@@ -44,7 +44,8 @@ export function MarketSwitcher() {
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        in {MARKETS[market].displayName}
+        in <span className={styles.fullName}>{MARKETS[market].displayName}</span>
+        <span className={styles.shortName}>{MARKETS[market].shortName}</span>
         <CaretDownIcon weight="bold" size={10} className={styles.caret} />
       </button>
       {open && (

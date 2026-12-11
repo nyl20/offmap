@@ -21,6 +21,26 @@
   outline-offset: 2px;
 }
 
+.shortName {
+  display: none;
+}
+
+/* Phones: the switcher sits stacked under the logo (site-header), where
+   the full "New York City" would widen the header — use the short name. */
+@media (max-width: 640px) {
+  .trigger {
+    font-size: 12px;
+  }
+
+  .fullName {
+    display: none;
+  }
+
+  .shortName {
+    display: inline;
+  }
+}
+
 .caret {
   color: var(--color-text-secondary);
 }

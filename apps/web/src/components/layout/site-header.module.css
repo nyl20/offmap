@@ -82,11 +82,16 @@
    added up to ~465px — on a 375px screen that pushed the bell and profile
    icons off-screen and made the whole page wider than the viewport (a
    blank strip down the right, and the page looking cut off/zoomed out).
-   Tighter sizing fits it on common phones (≥360px); on anything narrower
+   Tighter sizing fits it on common phones (≥360px, with the city switcher
+   stacked under the logo); on anything narrower
    the nav tabs scroll sideways instead of widening the page. */
 @media (max-width: 640px) {
-  .marketWrap {
-    display: none;
+  /* The city switcher used to be hidden here, which left phone users no
+     way to change city — it stacks under the logo instead. */
+  .brandBlock {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
   }
 
   .header .inner {
@@ -96,6 +101,7 @@
 
   .brand {
     font-size: 18px;
+    line-height: 1.1;
   }
 
   .nav {
@@ -111,7 +117,7 @@
 
   /* Beats segmented-toggle's .item.itemIcon padding (0,2,0). */
   .inner .nav a {
-    padding: 8px 10px;
+    padding: 8px 9px;
   }
 
   .actions {
