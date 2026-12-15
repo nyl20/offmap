@@ -15,7 +15,7 @@ import {
   searchEvents,
   searchVenueIds,
 } from '@offmap/db';
-import { DEFAULT_MARKET_SLUG, type MarketSlug, deriveSubcategoriesForCategory, expandQuery, matchesExpansion, eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue, toOffmapVenue, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
+import { DEFAULT_MARKET_SLUG, type MarketSlug, collapseSeries, deriveSubcategoriesForCategory, expandQuery, matchesExpansion, eventCardLinksVenue, formatEventDateTime, formatSeriesSummary, otherEventsAtVenue, rowSeriesKey, seriesFromRow, toOffmapVenue, formatVenueHours, getCurrentWeekdayLabel, type OffmapCategory, venuePrimaryCategory } from '@offmap/shared';
 import {
   WEEKDAY_SHORT,
   agendaDayKey,
@@ -118,6 +118,7 @@ function buildEventPin(event: EventRow, venue: VenueRow | undefined, extra: Pick
       isFree: event.is_free,
       venueName: venue.name,
       area: venue.neighborhood ?? venue.address,
+      repeats: formatSeriesSummary(seriesFromRow(event)),
     },
   };
 }
@@ -142,6 +143,7 @@ function buildEventItem(event: EventRow, venuesById: Map<number, VenueRow>): Nea
     imageUrl: event.image_url,
     title: event.title,
     subtitle: `${venue?.neighborhood ?? venue?.address ?? 'TBA'} · ${formatEventDateTime(event.start_time, event.end_time, event.event_kind)}`,
+    repeats: formatSeriesSummary(seriesFromRow(event)) ?? undefined,
     venue: buildEventVenueLink(venue),
   };
 }
@@ -728,22 +730,27 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       events: EventRow[],
       venuesLookup: Map<number, VenueRow>
     ): { items: NearbyPanelItem[]; dayCounts: Map<string, number> | null } {
+      // A repeating listing is one row (its first date in view, with a
+      // "Daily · through …" line). Saves aren't collapsed: each saved date
+      // is its own pick.
+      const collapse = (rows: EventRow[]) => (savesMode ? rows : collapseSeries(rows, rowSeriesKey));
       if (!when.active || kindFilter === 'places') {
-        return { items: [...places, ...events.map((e) => buildEventItem(e, venuesLookup))], dayCounts: null };
+        return { items: [...places, ...collapse(events).map((e) => buildEventItem(e, venuesLookup))], dayCounts: null };
       }
       const regular = events
         .filter((e) => !isExhibitionEvent(e))
         .sort((a, b) => a.start_time.localeCompare(b.start_time));
+      // Day-strip counts keep every date: a daily series is on each day.
       const counts = new Map<string, number>();
       for (const e of regular) counts.set(dayOf(e), (counts.get(dayOf(e)) ?? 0) + 1);
-      const shown = activeFocusDay ? regular.filter((e) => dayOf(e) === activeFocusDay) : regular;
+      const shown = collapse(activeFocusDay ? regular.filter((e) => dayOf(e) === activeFocusDay) : regular);
       return {
         items: [
           ...shown.map((e) => ({
             ...buildEventItem(e, venuesLookup),
             group: formatDayHeading(dayOf(e), when.now, when.timeZone),
           })),
-          ...events.filter(isExhibitionEvent).map((e) => ({ ...buildEventItem(e, venuesLookup), group: 'On view' })),
+          ...collapse(events.filter(isExhibitionEvent)).map((e) => ({ ...buildEventItem(e, venuesLookup), group: 'On view' })),
           ...places.map((item) => ({ ...item, group: 'Places' })),
         ],
         dayCounts: counts,
@@ -925,8 +932,12 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
     const featuredOnly = kindFilter === 'featured';
     const pins: EventPin[] = [];
     const seen = new Set<number>();
+    // One pin per repeating listing: N dates at one venue used to stack N
+    // identical pins, and only the top one could be clicked.
+    const seenSeries = new Set<string>();
     for (const event of timedNearbyEvents) {
       if (seen.has(event.id)) continue;
+      if (event.series_key && seenSeries.has(event.series_key)) continue;
       const featured = event.is_featured === true;
       if (featuredOnly && !featured) continue;
       const pin = !featuredOnly && event.organizer_id ? organizerPinStyles.get(event.organizer_id) : undefined;
@@ -934,6 +945,7 @@ export function DiscoverExperience({ venues: initialVenues }: { venues: VenueRow
       const built = buildEventPin(event, allVenuesById.get(event.venue_id), { featured, pin });
       if (!built) continue;
       seen.add(event.id);
+      if (event.series_key) seenSeries.add(event.series_key);
       pins.push(built);
     }
     return pins;

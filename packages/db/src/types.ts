@@ -93,6 +93,15 @@ export type EventRow = {
   going_count: number;
   /** Organizer-chosen CTA text ("Get on the list"); null = derived label. */
   cta_label: string | null;
+  // 20261226000000_event_series_display.sql — repeating listings (same
+  // venue + title, or an organizer series) share a series_key. Optional so
+  // rows built elsewhere (organizer forms, mobile) needn't carry them.
+  series_key?: string | null;
+  /** Live occurrences in the series (1 = a one-off). */
+  series_count?: number | null;
+  series_last_start?: string | null;
+  /** Local weekdays the series falls on, bit 0 = Sunday. */
+  series_weekdays?: number | null;
 };
 
 // Minimal venue shape embedded in an event-with-venue join — just enough for

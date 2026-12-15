@@ -3,9 +3,9 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import Link from 'next/link';
-import { MapPinIcon } from '@phosphor-icons/react/ssr';
+import { MapPinIcon, RepeatIcon } from '@phosphor-icons/react/ssr';
 
-import { eventCardLinksVenue, formatEventDateTime, otherEventsAtVenue } from '@offmap/shared';
+import { eventCardLinksVenue, formatEventDateTime, formatSeriesSummary, otherEventsAtVenue } from '@offmap/shared';
 import type { OffmapEvent } from '@offmap/shared';
 
 import { CategoryIcon } from '@/lib/icons';
@@ -30,6 +30,8 @@ export function EventCard({ event, onFavoriteChange, hideVenue = false, note }: 
   // image_url is not a guarantee the <img> will actually load. Falls back to
   // the same icon tile used when there's no image_url at all.
   const showImage = event.imageUrl && !imageFailed;
+  // A repeating listing is one card: its next date, then the pattern.
+  const repeats = formatSeriesSummary(event.series);
 
   return (
     <div className={styles.card} data-tour="card">
@@ -49,6 +51,12 @@ export function EventCard({ event, onFavoriteChange, hideVenue = false, note }: 
         </div>
         <p className={styles.title}>{event.title}</p>
         <span className={styles.meta}>{formatEventDateTime(event.startTime, event.endTime, event.kind)}</span>
+        {repeats ? (
+          <span className={styles.repeats}>
+            <RepeatIcon weight="bold" size={11} aria-hidden />
+            {repeats}
+          </span>
+        ) : null}
       </Link>
       {hideVenue ? null : <EventCardVenueLine event={event} />}
       {note ? <span className={styles.note}>{note}</span> : null}

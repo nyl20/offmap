@@ -8,11 +8,13 @@ import { ArrowsClockwiseIcon, ClockIcon, GlobeIcon, MapPinIcon, PhoneIcon, XIcon
 import { getDuplicateVenueIds, getEventsByVenueIds } from '@offmap/db';
 import type { VenueRow } from '@offmap/db';
 import {
+  collapseSeries,
   formatEventDateTime,
   formatVenueHours,
   getCurrentWeekdayLabel,
   isOnView,
   primaryCategory,
+  rowSeriesKey,
   toOffmapEvent,
   venuePrimaryCategory,
 } from '@offmap/shared';
@@ -179,7 +181,7 @@ function useHappeningHere(venue: VenueRow): OffmapEvent[] | null {
       .then((ids) => getEventsByVenueIds(supabase, ids))
       .then((rows) => {
         if (cancelled) return;
-        const list = rows.map(toOffmapEvent);
+        const list = collapseSeries(rows, rowSeriesKey).map(toOffmapEvent);
         const onView = list.filter((e) => isOnView(e));
         const rest = list.filter((e) => !isOnView(e));
         setEvents({ venueId: venue.id, list: [...onView, ...rest] });

@@ -3,9 +3,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowSquareOutIcon, CalendarBlankIcon, MapPinIcon, SealCheckIcon, TicketIcon } from '@phosphor-icons/react/ssr';
 
-import { getDuplicateVenueIds, getEventById, getEventCohosts, getEventsByVenueIds, getOrganizerById } from '@offmap/db';
+import { getDuplicateVenueIds, getEventById, getEventCohosts, getEventsByVenueIds, getOrganizerById, getSeriesOccurrences } from '@offmap/db';
 import {
   buildDirectionsUrl,
+  collapseSeries,
   eventCardLinksVenue,
   formatEventDateTime,
   formatPrice,
@@ -15,6 +16,7 @@ import {
   organizerSocialLinks,
   otherEventsAtVenue,
   resolveDisplayImageUrl,
+  rowSeriesKey,
   toOffmapEvent,
 } from '@offmap/shared';
 
@@ -35,6 +37,7 @@ import { CategoryIcon } from '@/lib/icons';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { AddToRouteBar } from '@/components/detail/add-to-route-bar';
 import { AddToCalendar } from '@/components/detail/add-to-calendar';
+import { SeriesDates } from '@/components/detail/series-dates';
 
 import styles from './page.module.css';
 import railStyles from '@/components/ui/card-rail.module.css';
@@ -62,7 +65,12 @@ export default async function EventDetailPage({ params }: PageProps) {
   // Venue link (breadcrumb, location panel, "More at" rail): a Place always;
   // any other venue only while something else is on there.
   const linkVenue = eventCardLinksVenue(event.venue);
-  const moreAtVenue = otherEventsAtVenue(event.venue) > 0 ? await getMoreAtVenue(event.venue.id, event.id) : [];
+  const moreAtVenue = otherEventsAtVenue(event.venue) > 0 ? await getMoreAtVenue(event.venue.id, event.id, event.seriesKey) : [];
+  // A repeating listing's other dates (lists show it once).
+  const occurrences =
+    event.series && event.seriesKey
+      ? await getSeriesOccurrences(await getServerSupabase(), event.seriesKey).catch(() => [])
+      : [];
   // RLS only returns approved organizers, so a suspended one simply drops
   // back to the plain "Presented by" text line.
   const [organizer, cohostRows] = event.organizerId
@@ -192,6 +200,8 @@ export default async function EventDetailPage({ params }: PageProps) {
             />
           </div>
 
+          {event.series ? <SeriesDates currentId={event.id} series={event.series} occurrences={occurrences} /> : null}
+
           <div className={styles.ctaRow}>
             <TrackedLinkButton
               eventId={event.id}
@@ -314,12 +324,15 @@ export default async function EventDetailPage({ params }: PageProps) {
 // Other live events/exhibits at this venue. Same duplicate-row cluster
 // lookup as the venue page, so this rail and that page list the same
 // events. A failure just hides the rail.
-async function getMoreAtVenue(venueId: number, excludeEventId: number) {
+async function getMoreAtVenue(venueId: number, excludeEventId: number, excludeSeriesKey: string | null) {
   try {
     const supabase = await getServerSupabase();
     const venueIds = await getDuplicateVenueIds(supabase, venueId);
     const rows = await getEventsByVenueIds(supabase, venueIds);
-    return rows.filter((r) => r.id !== excludeEventId).map(toOffmapEvent);
+    // Other things here: not this event's own other dates (those are in
+    // "More dates"), and each other series once.
+    const others = rows.filter((r) => r.id !== excludeEventId && !(excludeSeriesKey && r.series_key === excludeSeriesKey));
+    return collapseSeries(others, rowSeriesKey).map(toOffmapEvent);
   } catch {
     return [];
   }

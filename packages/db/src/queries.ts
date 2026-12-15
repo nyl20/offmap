@@ -60,6 +60,7 @@ const EVENT_WITH_VENUE_SELECT = `
   price_text, is_free, image_url, community_image_path, rating_avg, rating_count,
   source_url, ticket_url, organizer_name, is_featured,
   age_restriction, source_name, external_id, tags, organizer_id, going_count, cta_label,
+  series_key, series_count, series_last_start, series_weekdays,
   venues!inner (
     id, name, address, address_line, city, region, neighborhood,
     website_url, venue_opening_hours, latitude, longitude, image_url,
@@ -105,7 +106,13 @@ export async function getUpcomingEvents(
   { category, limit = 24, market, window, order = 'featured', excludeExhibitions = false }: GetUpcomingEventsOptions = {}
 ): Promise<EventWithVenueRow[]> {
   let query = supabase.from('events').select(EVENT_WITH_VENUE_SELECT);
-  query = window ? withTimeWindow(query, window) : query.gte('start_time', new Date().toISOString());
+  // Without a window, only each series' next occurrence (series_next,
+  // 20261226000000_event_series_display.sql), so a daily listing takes one
+  // slot, not every slot. With a window the global "next" may fall outside
+  // it, so callers collapse with collapseSeries() from @offmap/shared.
+  query = window
+    ? withTimeWindow(query, window)
+    : query.gte('start_time', new Date().toISOString()).eq('series_next', true);
   if (excludeExhibitions) query = query.eq('event_kind', 'event');
   if (order === 'featured') {
     query = query.order('is_featured', { ascending: false }).order('sort_demoted', { ascending: true });
@@ -222,6 +229,30 @@ export async function getEventById(
     .maybeSingle();
   if (error) throw new Error(`getEventById failed: ${error.message}`);
   return (data ?? null) as unknown as EventWithVenueRow | null;
+}
+
+export type SeriesOccurrence = { id: number; start_time: string; end_time: string | null };
+
+/** The dates of a repeating listing that aren't over yet (3h grace for an
+ * unknown end, as in getEventsByVenueIds), for the event page's "More
+ * dates". Shares series_key with the event; see
+ * 20261226000000_event_series_display.sql. */
+export async function getSeriesOccurrences(
+  supabase: SupabaseClient,
+  seriesKey: string,
+  limit = 60
+): Promise<SeriesOccurrence[]> {
+  const now = new Date();
+  const graceIso = new Date(now.getTime() - IN_PROGRESS_GRACE_MS).toISOString();
+  const { data, error } = await supabase
+    .from('events')
+    .select('id, start_time, end_time')
+    .eq('series_key', seriesKey)
+    .or(`end_time.gte.${now.toISOString()},and(end_time.is.null,start_time.gte.${graceIso})`)
+    .order('start_time', { ascending: true })
+    .limit(limit);
+  if (error) throw new Error(`getSeriesOccurrences failed: ${error.message}`);
+  return (data ?? []) as SeriesOccurrence[];
 }
 
 const VENUE_SELECT = `

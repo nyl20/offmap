@@ -52,8 +52,48 @@ export type OffmapEvent = {
   organizerId: string | null;
   goingCount: number;
   ctaLabel: string | null;
+  /** Shared by every date of a repeating listing; null = unknown. */
+  seriesKey: string | null;
+  /** Set when this listing repeats (more than one live date). */
+  series: EventSeries | null;
   venue: OffmapVenue;
 };
+
+export type EventSeries = {
+  /** Live dates, this one included. */
+  count: number;
+  lastStart: string | null;
+  /** Local weekdays the dates fall on, bit 0 = Sunday. */
+  weekdays: number | null;
+};
+
+/** Keeps the first item of each series, in the given order — one card or pin
+ * per repeating listing. Items without a key are all kept. Generic over the
+ * shape so it works on raw rows (before a limit is applied) and on
+ * OffmapEvents. */
+export function collapseSeries<T>(items: T[], keyOf: (item: T) => string | null | undefined): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = keyOf(item);
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** EventSeries from a raw events row; null for a one-off. */
+export function seriesFromRow(row: {
+  series_count?: number | null;
+  series_last_start?: string | null;
+  series_weekdays?: number | null;
+}): EventSeries | null {
+  const count = row.series_count ?? 1;
+  return count > 1 ? { count, lastStart: row.series_last_start ?? null, weekdays: row.series_weekdays ?? null } : null;
+}
+
+export const rowSeriesKey = (row: { series_key?: string | null }) => row.series_key;
+export const eventSeriesKey = (event: Pick<OffmapEvent, 'seriesKey'>) => event.seriesKey;
 
 // Source platforms we can consistently expect to produce flyer-style
 // (portrait/square) artwork. Everything else — Luma, Eventbrite, and
@@ -153,6 +193,8 @@ export function toOffmapEvent(row: EventWithVenueRow): OffmapEvent {
     organizerId: row.organizer_id ?? null,
     goingCount: row.going_count ?? 0,
     ctaLabel: row.cta_label ?? null,
+    seriesKey: row.series_key ?? null,
+    series: seriesFromRow(row),
     venue: toOffmapVenue(row.venues),
   };
 }

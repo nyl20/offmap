@@ -173,3 +173,45 @@ export function formatRelativeTime(isoString: string): string {
 
   return relativeTimeFormatter.format(Math.round(diffSeconds / 60), 'minute');
 }
+
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function weekdayList(mask: number): number[] {
+  return WEEKDAY_SHORT.map((_, i) => i).filter((i) => mask & (1 << i));
+}
+
+// A run of 4–6 consecutive weekdays (wrapping past Saturday), as "Wed–Sun".
+function weekdayRange(days: number[]): string | null {
+  if (days.length < 4 || days.length > 6) return null;
+  const start = days.find((d) => !days.includes((d + 6) % 7));
+  if (start === undefined) return null;
+  for (let i = 0; i < days.length; i++) if (!days.includes((start + i) % 7)) return null;
+  return `${WEEKDAY_SHORT[start]}–${WEEKDAY_SHORT[(start + days.length - 1) % 7]}`;
+}
+
+/** One line describing a repeating listing's other dates, or null for a
+ * one-off. See EventSeries / 20261226000000_event_series_display.sql.
+ *   "Daily · through Jan 4"
+ *   "Wed–Sun · through Jan 4"
+ *   "Every Tue & Thu · through Feb 3"
+ *   "+2 more dates · through Dec 30" (few dates, or an irregular pattern) */
+export function formatSeriesSummary(
+  series: { count: number; lastStart: string | null; weekdays: number | null } | null | undefined,
+  now: Date = new Date()
+): string | null {
+  if (!series || series.count < 2) return null;
+  const through = series.lastStart ? ` · through ${formatShortDate(new Date(series.lastStart), now)}` : '';
+  const days = series.weekdays ? weekdayList(series.weekdays) : [];
+  if (series.count >= 4 && days.length > 0) {
+    if (days.length === 7) return `Daily${through}`;
+    const range = weekdayRange(days);
+    if (range) return `${range}${through}`;
+    if (days.length <= 3) {
+      const names = days.map((d) => WEEKDAY_SHORT[d]);
+      const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`;
+      return `Every ${list}${through}`;
+    }
+  }
+  const more = series.count - 1;
+  return `+${more} more date${more === 1 ? '' : 's'}${through}`;
+}

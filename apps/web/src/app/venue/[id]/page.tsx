@@ -8,6 +8,8 @@ import {
   isOnView,
   resolveDisplayImageUrl,
   splitVenueHoursRows,
+  collapseSeries,
+  rowSeriesKey,
   toOffmapEvent,
   venuePrimaryCategory,
   venueRowHasPage,
@@ -66,7 +68,8 @@ export default async function VenueDetailPage({ params }: PageProps) {
   // Exhibitions already open get their own "On view" rail (soonest-closing
   // first); everything else — including shows that haven't opened yet — is
   // "upcoming".
-  const allEvents = eventRows.map(toOffmapEvent);
+  // One card per repeating listing (its next date + "Daily · through …").
+  const allEvents = collapseSeries(eventRows, rowSeriesKey).map(toOffmapEvent);
   const onViewEvents = allEvents
     .filter((event) => isOnView(event))
     .sort((a, b) => (a.endTime ?? '').localeCompare(b.endTime ?? ''));

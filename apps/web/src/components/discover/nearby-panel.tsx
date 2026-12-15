@@ -15,6 +15,8 @@ export type NearbyPanelItem = {
   imageUrl?: string | null;
   title: string;
   subtitle: string;
+  /** A repeating event's pattern ("Daily · through Jan 4"). */
+  repeats?: string;
   // For an event row: its venue as a separate link, when the venue has a
   // page worth opening (a Place, or other things on there). Outside the
   // row's own link because links can't nest.
@@ -227,6 +229,7 @@ export function NearbyPanel({
                       <div className={styles.rowCopy}>
                         <p className={styles.rowTitle}>{item.title}</p>
                         <span className={styles.rowSub}>{item.subtitle}</span>
+                        {item.repeats ? <span className={styles.rowRepeats}>{item.repeats}</span> : null}
                       </div>
                     </Link>
                     {onAddToRoute && item.routeStop ? (

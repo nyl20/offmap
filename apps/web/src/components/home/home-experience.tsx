@@ -5,7 +5,7 @@ import { CalendarBlankIcon, MagnifyingGlassIcon } from '@phosphor-icons/react/ss
 
 import { getExhibitionsOnView, getUpcomingEvents, getVenues, searchEvents, searchVenues } from '@offmap/db';
 import type { VenueRow } from '@offmap/db';
-import { DEFAULT_MARKET_SLUG, expandQuery, getCategoryMeta, toOffmapEvent, type OffmapCategory, type OffmapEvent } from '@offmap/shared';
+import { collapseSeries, DEFAULT_MARKET_SLUG, expandQuery, getCategoryMeta, rowSeriesKey, toOffmapEvent, type OffmapCategory, type OffmapEvent } from '@offmap/shared';
 
 import { useSortedByCategoryOrder } from '@/lib/category-order';
 import { getBrowserSupabase } from '@/lib/supabase/client';
@@ -133,7 +133,7 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
         searchVenues(supabase, query, { limit: SEARCH_LIMIT, market }),
       ]);
       if (seq !== searchSeqRef.current) return;
-      setSearchResults({ events: eventRows.filter(when.matches).map(toOffmapEvent), places });
+      setSearchResults({ events: collapseSeries(eventRows.filter(when.matches), rowSeriesKey).map(toOffmapEvent), places });
     } catch (err) {
       if (seq !== searchSeqRef.current) return;
       console.error('search failed', err);
@@ -163,7 +163,10 @@ export function HomeExperience({ sections: initialSections }: { sections: Sectio
           : Promise.resolve([]),
         getVenues(supabase, { category: id, onlyGeocoded: false, limit: DRILLDOWN_LIMIT, market }),
       ]);
-      setDrilldownData({ events: [...onViewRows, ...eventRows].filter(when.matches).map(toOffmapEvent), places });
+      setDrilldownData({
+        events: collapseSeries([...onViewRows, ...eventRows].filter(when.matches), rowSeriesKey).map(toOffmapEvent),
+        places,
+      });
     } catch (err) {
       console.error('category fetch failed', err);
       setDrilldownData({ events: [], places: [] });

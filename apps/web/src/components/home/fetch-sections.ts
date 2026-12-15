@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { EventTimeWindow, VenueRow } from '@offmap/db';
 import { getExhibitionsOnView, getUpcomingEvents, getVenues } from '@offmap/db';
-import { CATEGORIES, toOffmapEvent, type CategoryMeta, type OffmapCategory, type OffmapEvent, type TimedEvent } from '@offmap/shared';
+import { CATEGORIES, collapseSeries, rowSeriesKey, toOffmapEvent, type CategoryMeta, type OffmapCategory, type OffmapEvent, type TimedEvent } from '@offmap/shared';
 
 export type Section = { category: CategoryMeta; events: OffmapEvent[]; onView: OffmapEvent[]; places: VenueRow[] };
 
@@ -30,7 +30,15 @@ export async function fetchSections(supabase: SupabaseClient, market: string): P
         // coordinates the way Discover's pins do.
         getVenues(supabase, { category: category.id, onlyGeocoded: false, limit: PREVIEW_LIMIT, market }),
       ]);
-      return { category, events: eventRows.map(toOffmapEvent), onView: onViewRows.map(toOffmapEvent), places };
+      // getUpcomingEvents already returns one row per series here; the
+      // collapse also covers exhibitions and a series' fresh insert that
+      // hasn't been through refresh_event_series yet.
+      return {
+        category,
+        events: collapseSeries(eventRows, rowSeriesKey).map(toOffmapEvent),
+        onView: collapseSeries(onViewRows, rowSeriesKey).map(toOffmapEvent),
+        places,
+      };
     })
   );
 
@@ -62,7 +70,9 @@ export async function fetchTimedSections(
   matches: (event: TimedEvent) => boolean
 ): Promise<TimedSections> {
   const keep = (rows: Awaited<ReturnType<typeof getUpcomingEvents>>, limit: number) =>
-    rows.filter(matches).slice(0, limit).map(toOffmapEvent);
+    // One entry per repeating listing, collapsed before the limit so a daily
+    // series can't fill the rail.
+    collapseSeries(rows.filter(matches), rowSeriesKey).slice(0, limit).map(toOffmapEvent);
   const [happeningRows, perCategory] = await Promise.all([
     getUpcomingEvents(supabase, {
       market,

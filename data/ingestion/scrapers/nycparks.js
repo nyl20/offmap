@@ -11,7 +11,10 @@ export const envKey = null;
 // up to several hundred pages reaching years out. We cap at MAX_PAGES since
 // density falls off fast — page 20 already reaches ~2 weeks out.
 const BASE      = 'https://www.nycgovparks.org';
-const MAX_PAGES = 20;
+// Raised from 20 to 30 on 2026-12-15: about half of each page is now
+// filtered out before the slow per-row insert loop, so it's cheap to look
+// further ahead (to ~3 weeks out).
+const MAX_PAGES = 30;
 
 export const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -67,6 +70,47 @@ export function mapCategories(tags) {
     else if (TAG_CATEGORY[tag]) out.add(TAG_CATEGORY[tag]);
   }
   return [...out];
+}
+
+// ── What we don't list (user decision 2026-12-15) ─────────────────────────
+// About two-thirds of the Parks feed is Shape Up NYC gym classes (Zumba, Bodyweight Circuit,
+// Yoga, Step Aerobics …). They aren't something to go out for, so they're
+// dropped. The judgment uses Parks' own tags: a "class" tag drops the event
+// unless it also carries a real-programming ("keep") tag. "Alice's
+// Terracotta Garden" (an exhibit tagged Walking) and the Christmas Bird
+// Count (Birding + Walking) survive. Running groups (NYRR Open Run, Harlem
+// Run) are kept on purpose.
+const CLASS_TAGS = new Set([
+  'Shape Up NYC', 'Exercise Classes', 'Fitness', 'Outdoor Fitness', 'Yoga & Pilates Classes',
+  'Strength Training/Weightlifting', 'Dance Classes', 'Sports', 'Basketball/Netball', 'Soccer',
+  'Walking',
+]);
+const KEEP_TAGS = new Set([
+  'Running/Jogging',
+  'Art', 'Exhibits', 'History', 'Tours', 'Nature', 'Wildlife', 'Birding', 'Hiking',
+  'Urban Park Rangers', 'Volunteer', "It's My Park", 'Festivals', 'Concerts', 'Music',
+  'Theater', 'Film', 'Movies', 'Talks', 'Workshops', 'Education', 'STEM Classes', 'Astronomy',
+  'Gardening', 'Arts & Crafts', 'Waterfront',
+]);
+// Untagged or mis-tagged classes ("Dance Aerobics" has only Dance + Rec
+// Center). Applies only when no keep tag is present.
+const CLASS_TITLE = /\b(zumba|aerobics?|cardio|circuit|boot ?camp|pilates|yoga|hiit|tai chi|strength|stretch(ing)?|toning|sculpt|dance fitness|line dance|step)\b/i;
+
+/**
+ * Why a Parks listing is left out, or null to keep it:
+ * 'class' (fitness/exercise class), 'audience' (Seniors, rec-center kids'
+ * programming), or 'virtual' (no place to go on a map). Exported for
+ * pipelines/purge-nycparks-excluded.js, which applies it to stored rows.
+ */
+export function excludedParksReason(tags, title) {
+  const t = tags ?? [];
+  if (t.includes('Virtual/Online Events')) return 'virtual';
+  if (t.includes('Seniors')) return 'audience';
+  if (t.includes('Best for Kids') && t.includes('Recreation Center Programming')) return 'audience';
+  if (t.some(x => KEEP_TAGS.has(x))) return null;
+  if (t.some(x => CLASS_TAGS.has(x))) return 'class';
+  if (CLASS_TITLE.test(title ?? '')) return 'class';
+  return null;
 }
 
 // Most streetAddress values are a bare street segment ("Riverside Dr & W
@@ -149,6 +193,10 @@ function parseEvent($, el) {
   const start = new Date(startRaw);
   if (isNaN(start)) return null;
 
+  const categories = $el.find('p > span > a[href^="/events/"]').map((_, a) => $(a).text().trim()).get();
+  const skipped    = excludedParksReason(categories, title);
+  if (skipped) return { skipped };
+
   const endRaw = $el.find('meta[itemprop="endDate"]').attr('content');
   const end    = endRaw ? new Date(endRaw) : null;
 
@@ -165,7 +213,6 @@ function parseEvent($, el) {
   const borough        = $loc.find('[itemprop="addressLocality"]').first().text().trim() || null;
 
   const description = $el.find('[itemprop="description"]').first().text().trim() || null;
-  const categories   = $el.find('p > span > a[href^="/events/"]').map((_, a) => $(a).text().trim()).get();
   const isFree       = /free!?/i.test($el.find('p').first().text());
 
   const imgSrc  = $el.find('img').first().attr('src');
@@ -202,6 +249,7 @@ function parseEvent($, el) {
 export async function fetchEvents() {
   const rows = [];
   const seen = new Set();
+  const skippedByReason = {};
 
   for (let page = 1; page <= MAX_PAGES; page++) {
     const url = page === 1 ? `${BASE}/events` : `${BASE}/events/p${page}`;
@@ -212,19 +260,30 @@ export async function fetchEvents() {
     const $events = $('div[itemtype="http://schema.org/Event"]');
     if (!$events.length) break;
 
+    // `fresh` counts listings not seen on an earlier page, kept or not, so a
+    // page that happens to be all classes doesn't end pagination early.
     let added = 0;
+    let fresh = 0;
     $events.each((_, el) => {
       const row = parseEvent($, el);
-      if (!row || seen.has(row.source_url)) return;
-      seen.add(row.source_url);
+      if (!row) return;
+      const key = row.skipped ? $(el).find('h3.event-title a').first().attr('href') : row.source_url;
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      fresh++;
+      if (row.skipped) {
+        skippedByReason[row.skipped] = (skippedByReason[row.skipped] ?? 0) + 1;
+        return;
+      }
       rows.push(row);
       added++;
     });
 
-    console.log(`[nycparks] page ${page}: ${added} events`);
-    if (added === 0) break;
+    console.log(`[nycparks] page ${page}: ${added} events (${fresh - added} excluded)`);
+    if (fresh === 0) break;
     if (page < MAX_PAGES) await new Promise(r => setTimeout(r, 200));
   }
 
+  console.log(`[nycparks] excluded at source: ${JSON.stringify(skippedByReason)}`);
   return rows;
 }

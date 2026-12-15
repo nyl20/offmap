@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { CalendarBlankIcon, MapPinIcon, XIcon } from '@phosphor-icons/react/ssr';
+import { CalendarBlankIcon, MapPinIcon, RepeatIcon, XIcon } from '@phosphor-icons/react/ssr';
 
 import { formatEventDateTime, primaryCategory } from '@offmap/shared';
 
@@ -24,6 +24,8 @@ export type EventPinPreview = {
   venueName: string | null;
   /** Neighborhood, else street address. */
   area: string | null;
+  /** Repeating listing pattern ("Daily · through Jan 4"), if any. */
+  repeats?: string | null;
 };
 
 type EventPreviewCardProps = {
@@ -74,6 +76,12 @@ export function EventPreviewCard({ event, onDismiss, onOpen }: EventPreviewCardP
             {when}
             {event.isFree ? <span className={styles.free}> · Free</span> : null}
           </span>
+          {event.repeats ? (
+            <span className={styles.repeats}>
+              <RepeatIcon weight="bold" size={11} aria-hidden />
+              <span className={styles.truncate}>{event.repeats}</span>
+            </span>
+          ) : null}
           {where ? (
             <span className={styles.where}>
               <MapPinIcon weight="fill" size={11} />
