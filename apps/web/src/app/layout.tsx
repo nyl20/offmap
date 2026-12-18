@@ -4,6 +4,7 @@ import { SPLASH_LAST_ACTIVE_KEY, SPLASH_REPLAY_AFTER_MS } from '@offmap/shared';
 
 import { PageTransitionProvider } from '@/components/layout/page-transition-provider';
 import { SiteHeader } from '@/components/layout/site-header';
+import { SubmissionCelebration } from '@/components/celebration/submission-celebration';
 import { IntroSplash } from '@/components/splash/intro-splash';
 import { SPLASH_PATTERNS } from '@/components/splash/splash-patterns';
 import { SPLASH_DECISION_GLOBAL } from '@/components/splash/splash-state';
@@ -94,6 +95,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <TourProvider>
                   <SiteHeader />
                   {children}
+                  <SubmissionCelebration />
                 </TourProvider>
               </PageTransitionProvider>
             </MarketProvider>

@@ -223,3 +223,14 @@ export function deriveSubcategoriesForCategory(category: OffmapCategory, lists: 
   }
   return [...set].sort((a, b) => a.localeCompare(b));
 }
+
+// Keeps only the subcategories that fit at least one of `categories` (or
+// that the table doesn't know). Used when a person picks a listing's
+// categories by hand, so deselecting Visual Arts & Museums also drops
+// 'Exhibit'.
+export function subcategoriesForCategories(categories: readonly string[], subs: readonly string[]): string[] {
+  return subs.filter((sub) => {
+    const owners = SUBCATEGORY_CATEGORIES[sub];
+    return !owners || owners.some((c) => categories.includes(c));
+  });
+}

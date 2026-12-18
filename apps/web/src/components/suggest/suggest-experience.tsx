@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { getProfile, insertCommunitySubmission, updateCommunitySubmission, type ProfileRow } from '@offmap/db';
+import { CATEGORIES } from '@offmap/shared';
 
 import { useAuth } from '@/lib/auth-context';
 import { getBrowserSupabase } from '@/lib/supabase/client';
@@ -18,6 +19,8 @@ const KIND_ITEMS = [
   { key: 'event', label: 'Event' },
   { key: 'place', label: 'Place' },
 ];
+
+const MAX_CATEGORY_HINTS = 2;
 
 const PRICE_OPTIONS = ['< $10', '$10-$20', '$20-$30', '$30-$40', '$40-$50', '$50+', 'Donation encouraged', 'Custom'];
 
@@ -35,6 +38,7 @@ export function SuggestExperience() {
   const [customPrice, setCustomPrice] = useState('');
   const [description, setDescription] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [categoryHints, setCategoryHints] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -79,6 +83,7 @@ export function SuggestExperience() {
         priceText,
         description: description.trim() || null,
         submittedByUserId: user.id,
+        categoryHints,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit — try again.');
@@ -113,7 +118,14 @@ export function SuggestExperience() {
     setCustomPrice('');
     setDescription('');
     setPhotoFile(null);
+    setCategoryHints([]);
     setError(null);
+  }
+
+  function toggleHint(id: string) {
+    setCategoryHints((prev) =>
+      prev.includes(id) ? prev.filter((c) => c !== id) : prev.length >= MAX_CATEGORY_HINTS ? prev : [...prev, id]
+    );
   }
 
   if (stage === 'submitted') {
@@ -121,7 +133,8 @@ export function SuggestExperience() {
       <div className={styles.card}>
         <p className={styles.submittedTitle}>Submitted for review</p>
         <p className={styles.submittedBody}>
-          Thanks — this goes through the same moderation queue as everything else on the map before it shows up.
+          Thanks — we’ll double-check the details and fill in the rest before it shows up on the map. Keep an eye out:
+          there’s a little surprise waiting for you when it’s approved.
         </p>
         <button type="button" className={styles.linkButton} onClick={reset}>
           Add another
@@ -217,8 +230,30 @@ export function SuggestExperience() {
         />
       </label>
 
+      <div className={styles.field}>
+        <span>What kind of {kind === 'event' ? 'event' : 'place'} is it? (pick up to {MAX_CATEGORY_HINTS})</span>
+        <div className={styles.chips}>
+          {CATEGORIES.map((c) => {
+            const on = categoryHints.includes(c.id);
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={`${styles.chip} ${on ? styles.chipOn : ''}`}
+                aria-pressed={on}
+                disabled={!on && categoryHints.length >= MAX_CATEGORY_HINTS}
+                onClick={() => toggleHint(c.id)}
+              >
+                {c.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <label className={styles.photoInputLabel}>
         {photoFile ? photoFile.name : `Add a photo of the ${kind === 'event' ? 'event' : 'place'} (optional)`}
+        {!photoFile ? <span className={styles.photoHint}>Suggestions with a photo get approved faster</span> : null}
         <input
           type="file"
           accept="image/jpeg,image/png,image/webp,image/heic,image/heif"

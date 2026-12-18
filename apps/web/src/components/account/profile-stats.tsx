@@ -87,7 +87,11 @@ export function ProfileStats({ stats, loading, onJumpToMap, onJumpToSquare }: Pr
       value: stats.suggestionsApproved,
       icon: <MapPinPlusIcon size={16} weight="bold" />,
       tone: styles.toneSuggested,
-      onClick: () => router.push('/suggest'),
+      onClick: () => {
+        const list = document.getElementById('my-suggestions');
+        if (list) list.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else router.push('/suggest');
+      },
     },
   ];
 

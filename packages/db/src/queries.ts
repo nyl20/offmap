@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type {
   CommunitySubmissionRow,
+  CommunitySubmissionStatus,
   EventRow,
   EventWithVenueRow,
   FeedbackCommentRow,
@@ -563,6 +564,8 @@ export type CommunitySubmissionInput = {
   priceText: string | null;
   description: string | null;
   submittedByUserId: string;
+  // Optional category chips (max 3) — a hint for review, not a final answer.
+  categoryHints?: string[] | null;
 };
 
 export async function insertCommunitySubmission(
@@ -580,10 +583,11 @@ export async function insertCommunitySubmission(
       price_text: input.priceText,
       description: input.description,
       submitted_by_user_id: input.submittedByUserId,
+      ...(input.categoryHints && input.categoryHints.length ? { category_hints: input.categoryHints } : {}),
     })
     .select()
     .single();
-  if (error) throw new Error(`insertCommunitySubmission failed: ${error.message}`);
+  if (error) throwWriteError('insertCommunitySubmission', error, 'suggestion');
   return data as CommunitySubmissionRow;
 }
 
@@ -604,6 +608,64 @@ export async function getApprovedSubmissionsByUser(
     .order('created_at', { ascending: false });
   if (error) throw new Error(`getApprovedSubmissionsByUser failed: ${error.message}`);
   return (data ?? []) as Pick<CommunitySubmissionRow, 'id' | 'kind' | 'name' | 'created_at'>[];
+}
+
+// Every submission the signed-in user made, newest first, with the listing
+// each approved one became — drives the profile's "Your suggestions" list.
+export type MySubmissionRow = Pick<
+  CommunitySubmissionRow,
+  'id' | 'kind' | 'name' | 'status' | 'created_at' | 'image_storage_path' | 'venue_id' | 'event_id'
+> & {
+  venues: { id: number; name: string; image_url: string | null; community_image_path: string | null } | null;
+  events: { id: number; title: string; image_url: string | null; community_image_path: string | null } | null;
+};
+
+const MY_SUBMISSION_SELECT =
+  'id, kind, name, status, created_at, image_storage_path, venue_id, event_id, ' +
+  'venues (id, name, image_url, community_image_path), ' +
+  'events (id, title, image_url, community_image_path)';
+
+export async function getMySubmissions(supabase: SupabaseClient, userId: string): Promise<MySubmissionRow[]> {
+  const { data, error } = await supabase
+    .from('community_submissions')
+    .select(MY_SUBMISSION_SELECT)
+    .eq('submitted_by_user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(`getMySubmissions failed: ${error.message}`);
+  return (data ?? []) as unknown as MySubmissionRow[];
+}
+
+// Approved submissions the user hasn't been thanked for yet — the confetti
+// popup shows these once, then calls markSubmissionsCelebrated.
+export async function getUncelebratedSubmissions(supabase: SupabaseClient, userId: string): Promise<MySubmissionRow[]> {
+  const { data, error } = await supabase
+    .from('community_submissions')
+    .select(MY_SUBMISSION_SELECT)
+    .eq('submitted_by_user_id', userId)
+    .eq('status', 'promoted')
+    .is('celebrated_at', null)
+    .order('reviewed_at', { ascending: true });
+  if (error) throw new Error(`getUncelebratedSubmissions failed: ${error.message}`);
+  return (data ?? []) as unknown as MySubmissionRow[];
+}
+
+export async function markSubmissionsCelebrated(supabase: SupabaseClient, ids: number[]): Promise<void> {
+  if (!ids.length) return;
+  const { error } = await supabase.rpc('mark_submissions_celebrated', { p_ids: ids });
+  if (error) throw new Error(`markSubmissionsCelebrated failed: ${error.message}`);
+}
+
+// "shared by @username" for a listing's detail page. Public (anon) RPC that
+// only reveals the username of the earliest approved submitter.
+export async function getListingCredit(
+  supabase: SupabaseClient,
+  kind: 'venue' | 'event',
+  id: number
+): Promise<string | null> {
+  const { data, error } = await supabase.rpc('get_listing_credit', { p_kind: kind, p_id: id });
+  if (error) return null;
+  const row = Array.isArray(data) ? data[0] : data;
+  return (row as { username?: string } | null)?.username ?? null;
 }
 
 // image_storage_path is set in a second call after uploadSubmissionPhoto
@@ -767,7 +829,11 @@ export class ContentBlockedError extends Error {
   }
 }
 
-function throwWriteError(fnName: string, error: { code?: string; message: string }, what: 'review' | 'comment'): never {
+function throwWriteError(
+  fnName: string,
+  error: { code?: string; message: string },
+  what: 'review' | 'comment' | 'suggestion'
+): never {
   if (error.code === 'OMBLK') {
     throw new ContentBlockedError(
       `Your ${what} includes language that isn't allowed here. Please edit it and try again.`
@@ -1433,6 +1499,50 @@ export async function reviewOrganizer(
   if (error) throw new Error(`Review failed: ${error.message}`);
 }
 
+export type SubmissionForReviewRow = CommunitySubmissionRow & { submitter_username: string | null };
+
+// Admin-only (RLS "Admins view all community submissions"). The submitter FK
+// points at auth.users, not profiles, so usernames come from a second query.
+export async function getSubmissionsForReview(
+  supabase: SupabaseClient,
+  statuses: CommunitySubmissionStatus[]
+): Promise<SubmissionForReviewRow[]> {
+  const { data, error } = await supabase
+    .from('community_submissions')
+    .select('*')
+    .in('status', statuses)
+    .order('created_at', { ascending: true });
+  if (error) throw new Error(`getSubmissionsForReview failed: ${error.message}`);
+  const rows = (data ?? []) as CommunitySubmissionRow[];
+  const ids = [...new Set(rows.map((r) => r.submitted_by_user_id).filter((v): v is string => !!v))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const { data: profiles } = await supabase.from('profiles').select('id, username').in('id', ids);
+    for (const p of (profiles ?? []) as { id: string; username: string }[]) names.set(p.id, p.username);
+  }
+  return rows.map((r) => ({ ...r, submitter_username: r.submitted_by_user_id ? names.get(r.submitted_by_user_id) ?? null : null }));
+}
+
+export async function reviewSubmission(
+  supabase: SupabaseClient,
+  input: {
+    id: number;
+    status: CommunitySubmissionStatus;
+    venueId?: number | null;
+    eventId?: number | null;
+    note?: string | null;
+  }
+): Promise<void> {
+  const { error } = await supabase.rpc('admin_review_submission', {
+    p_id: input.id,
+    p_status: input.status,
+    p_venue_id: input.venueId ?? null,
+    p_event_id: input.eventId ?? null,
+    p_note: input.note ?? null,
+  });
+  if (error) throw new Error(`Review failed: ${error.message}`);
+}
+
 export async function isCurrentUserAdmin(supabase: SupabaseClient): Promise<boolean> {
   const { data, error } = await supabase.rpc('is_admin');
   if (error) return false;
@@ -1525,7 +1635,7 @@ export async function unfollowOrganizer(supabase: SupabaseClient, userId: string
 export async function getMyNotifications(supabase: SupabaseClient, limit = 50): Promise<NotificationWithContextRow[]> {
   const { data, error } = await supabase
     .from('notifications')
-    .select('*, organizers (slug, display_name, avatar_path), events (id, title, start_time)')
+    .select('*, organizers (slug, display_name, avatar_path), events (id, title, start_time), venues (id, name)')
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) throw new Error(`getMyNotifications failed: ${error.message}`);

@@ -7,6 +7,7 @@ import { checkVenueClosures } from '../db/venue-closure.js';
 import { classifyVenuePoiTypes } from '../db/venue-poi-type.js';
 import { enrichBareVenues } from '../db/venue-bare-enrich.js';
 import { enforceVenueKindCategories } from '../db/venue-kind-categories.js';
+import { runSubmissionChecks, followUpApprovedSubmissions } from '../db/submission-checks.js';
 import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, isNonEventListing, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
 import { removeCanceledEvent } from '../db/canceled-events.js';
 import * as reddit        from '../scrapers/reddit.js';
@@ -397,6 +398,18 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
   console.log('[runner] purging orphaned temporary venues…');
   const orphanedCount = await runStage('purgeOrphanedTemporaryVenues', () => purgeOrphanedTemporaryVenues(db));
   if (orphanedCount != null) console.log(`[runner] purged ${orphanedCount} orphaned temporary venues`);
+
+  // Community submissions (/suggest): check + draft new ones for
+  // /admin/submissions, and register approved places' events pages as
+  // candidate sources. Before geocoding so approved venues get the same
+  // enrichment/dedupe/display pass as everything else. See db/submission-checks.js.
+  if (!skipGeocode && process.env.MAPBOX_TOKEN) {
+    console.log('\n[submissions] checking new community submissions…');
+    const subs = await runStage('submission-checks', () => runSubmissionChecks(db));
+    if (subs) console.log(`[submissions] ${subs.checked} checked, ${subs.failed} failed — review at /admin/submissions`);
+  }
+  const followUp = await runStage('submission-follow-up', () => followUpApprovedSubmissions(db));
+  if (followUp?.followedUp) console.log(`[submissions] followed up ${followUp.followedUp} approved, ${followUp.sourcesAdded} candidate source(s)`);
 
   // Geocode any venues the scrapers didn't supply coords for
   if (!skipGeocode && process.env.MAPBOX_TOKEN) {

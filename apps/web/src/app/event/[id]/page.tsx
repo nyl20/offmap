@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowSquareOutIcon, CalendarBlankIcon, MapPinIcon, SealCheckIcon, TicketIcon } from '@phosphor-icons/react/ssr';
 
-import { getDuplicateVenueIds, getEventById, getEventCohosts, getEventsByVenueIds, getOrganizerById, getSeriesOccurrences } from '@offmap/db';
+import { getDuplicateVenueIds, getEventById, getEventCohosts, getEventsByVenueIds, getListingCredit, getOrganizerById, getSeriesOccurrences } from '@offmap/db';
 import {
   buildDirectionsUrl,
   collapseSeries,
@@ -58,8 +58,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function EventDetailPage({ params }: PageProps) {
   const { id } = await params;
-  const row = await getEventById(await getServerSupabase(), id);
+  const supabase = await getServerSupabase();
+  const row = await getEventById(supabase, id);
   if (!row) notFound();
+  // Credits the event's own submitter only, never the venue's.
+  const sharedBy = await getListingCredit(supabase, 'event', row.id);
 
   const event = toOffmapEvent(row);
   // Venue link (breadcrumb, location panel, "More at" rail): a Place always;
@@ -139,6 +142,7 @@ export default async function EventDetailPage({ params }: PageProps) {
             kind="event"
             id={event.id}
             aspect={posterAspect}
+            sharedBy={sharedBy}
           />
           {!displayImageUrl ? (
             <div className={styles.addPhotoRow}>

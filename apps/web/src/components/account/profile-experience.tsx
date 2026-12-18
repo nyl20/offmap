@@ -11,6 +11,7 @@ import { SegmentedToggle } from '@/components/ui/segmented-toggle';
 import { useMarketConfig } from '@/lib/market-context';
 import { useProfileActivity } from '@/lib/use-profile-activity';
 import { AccountSettingsDrawer } from './account-settings-drawer';
+import { MySubmissionsSection } from './my-submissions-section';
 import { ProfileHeader } from './profile-header';
 import { ProfileMap, type MapMode } from './profile-map';
 import { ProfilePlacePanel } from './profile-place-panel';
@@ -134,6 +135,7 @@ export function ProfileExperience({
         topCategories={activity.topCategories}
         loading={activity.loading}
         onOpenSettings={() => setSettingsOpen(true)}
+        mapMakerCount={activity.stats.suggestionsApproved}
       >
         <ProfileStats
           stats={activity.stats}
@@ -144,6 +146,8 @@ export function ProfileExperience({
       </ProfileHeader>
 
       <OrganizerStatusCard organizer={organizer} wantsOrganizer={wantsOrganizer} reviewNote={reviewNote} />
+
+      <MySubmissionsSection />
 
       {activity.error ? (
         <p className={styles.error} role="alert">

@@ -35,6 +35,7 @@
     "apply-venue-kinds": "node pipelines/apply-venue-kinds.js",
     "set-venue-host-only": "node pipelines/set-venue-host-only.js",
     "set-venue-closed": "node pipelines/set-venue-closed.js",
+    "check-submissions": "node pipelines/check-submissions.js",
     "classify-venue-poi-types": "node pipelines/classify-venue-poi-types.js",
     "enrich-bare-venues": "node pipelines/enrich-bare-venues.js",
     "repoint-nycparks-rooms": "node pipelines/repoint-nycparks-rooms.js",

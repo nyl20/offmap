@@ -8,6 +8,7 @@ import { organizerTypeLabel, type CategoryMeta } from '@offmap/shared';
 import { publicPhotoUrl } from '@/lib/photo-url';
 
 import { Pill } from '@/components/ui/pill';
+import { mapMakerStatus } from '@/lib/map-maker';
 import type { ExplorerLevel } from '@/lib/use-profile-activity';
 import styles from './profile-header.module.css';
 
@@ -23,6 +24,8 @@ type ProfileHeaderProps = {
   children?: React.ReactNode; // the stats bar, framed inside the same card
   /** Approved organizer: header shows the organizer identity instead of explorer stats. */
   organizer?: OrganizerRow | null;
+  /** Approved community submissions — earns the Map Maker badge. */
+  mapMakerCount?: number;
 };
 
 export function ProfileHeader({
@@ -34,7 +37,9 @@ export function ProfileHeader({
   onOpenSettings,
   children,
   organizer = null,
+  mapMakerCount = 0,
 }: ProfileHeaderProps) {
+  const mapMaker = mapMakerStatus(mapMakerCount);
   const displayName = organizer?.display_name || profile?.display_name || profile?.username || fallbackName;
   const initial = displayName.trim().charAt(0).toUpperCase() || '?';
   const avatarUrl = organizer ? publicPhotoUrl(organizer.avatar_path) : profile?.avatar_url;
@@ -67,6 +72,11 @@ export function ProfileHeader({
                 level.name
               )}
             </span>
+            {!organizer && mapMaker.tier ? (
+              <span className={styles.mapMakerBadge} title={mapMaker.tier.blurb}>
+                {mapMaker.tier.name}
+              </span>
+            ) : null}
             {profile?.created_at ? (
               <span className={styles.since}>Member since {MEMBER_SINCE.format(new Date(profile.created_at))}</span>
             ) : null}

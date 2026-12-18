@@ -1,0 +1,105 @@
+/* Die-cut vinyl sticker: thick white cut line, granite metal body, a soft
+   drop shadow, and the top-right corner peeling up. Sits tilted; on hover
+   it presses flat with a little wiggle. */
+.sticker {
+  --tilt: -4deg;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px 6px 8px;
+  border-radius: 14px 14px 14px 6px;
+  background: var(--metal-granite);
+  color: var(--color-on-granite);
+  text-shadow: var(--metal-granite-text-shadow);
+  /* the white die-cut border, then the shadow it casts */
+  box-shadow:
+    0 0 0 3px #fffdf8,
+    0 0 0 3.5px rgba(0, 0, 0, 0.08),
+    0 6px 14px rgba(0, 0, 0, 0.32),
+    0 2px 3px rgba(0, 0, 0, 0.18);
+  transform: rotate(var(--tilt));
+  transform-origin: 30% 80%;
+  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  user-select: none;
+  pointer-events: auto;
+  white-space: nowrap;
+  max-width: calc(100% - 32px);
+}
+
+/* Peeling corner: a folded-back triangle with the sticker's paper back. */
+.sticker::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 0 14px 0 4px;
+  background: linear-gradient(225deg, transparent 49%, #f4efe4 50%, #e3dccd 72%, #fffdf8 100%);
+  box-shadow: -2px 2px 3px rgba(0, 0, 0, 0.18);
+}
+
+.sticker:hover {
+  animation: wiggle 520ms ease-in-out;
+  transform: rotate(0deg) scale(1.03);
+}
+
+@keyframes wiggle {
+  0% { transform: rotate(var(--tilt)); }
+  30% { transform: rotate(3deg) scale(1.04); }
+  55% { transform: rotate(-2deg) scale(1.04); }
+  80% { transform: rotate(1deg) scale(1.03); }
+  100% { transform: rotate(0deg) scale(1.03); }
+}
+
+.doodle {
+  width: 18px;
+  height: 21px;
+  flex: none;
+  transform: rotate(-8deg);
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.6));
+}
+
+.pin {
+  fill: var(--color-granite);
+  stroke: #fffdf8;
+  stroke-width: 1.2;
+}
+
+.heart {
+  fill: #f2a594;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+  min-width: 0;
+}
+
+.label {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.name {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sticker {
+    transition: none;
+  }
+
+  .sticker:hover {
+    animation: none;
+  }
+}

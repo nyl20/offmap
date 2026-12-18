@@ -16,6 +16,7 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.108.0",
     "browser-image-compression": "^2.0.2",
+    "canvas-confetti": "^1.9.4",
     "heic2any": "^0.0.4",
     "mapbox-gl": "^3.28.1",
     "next": "16.3.1",
@@ -24,6 +25,7 @@
     "react-dom": "19.2.3"
   },
   "devDependencies": {
+    "@types/canvas-confetti": "^1.9.0",
     "@types/geojson": "^7946.0.16",
     "@types/node": "^22.10.0",
     "@types/qrcode": "^1.5.6",

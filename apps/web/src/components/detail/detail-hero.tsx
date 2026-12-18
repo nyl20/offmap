@@ -10,6 +10,7 @@ import type { CategoryAccent } from '@offmap/shared';
 import { BeenButton } from '@/components/ui/been-button';
 import { FavoriteButton } from '@/components/ui/favorite-button';
 import { ImageLightbox } from '@/components/ui/image-lightbox';
+import { SharedBySticker } from './shared-by-sticker';
 import styles from './detail-hero.module.css';
 
 type DetailHeroProps = {
@@ -19,9 +20,11 @@ type DetailHeroProps = {
   kind: 'event' | 'venue';
   id: number;
   aspect?: 'banner' | 'portrait' | 'landscape';
+  /** Username of the community member whose submission put this on the map. */
+  sharedBy?: string | null;
 };
 
-export function DetailHero({ imageUrl, accent, icon, kind, id, aspect = 'banner' }: DetailHeroProps) {
+export function DetailHero({ imageUrl, accent, icon, kind, id, aspect = 'banner', sharedBy = null }: DetailHeroProps) {
   const router = useRouter();
   const [imageFailed, setImageFailed] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -58,6 +61,7 @@ export function DetailHero({ imageUrl, accent, icon, kind, id, aspect = 'banner'
       </button>
       <FavoriteButton kind={kind} id={id} className={styles.save} />
       <BeenButton kind={kind} id={id} className={styles.been} />
+      {sharedBy ? <SharedBySticker username={sharedBy} className={styles.sticker} /> : null}
       {lightboxOpen && showImage ? (
         <ImageLightbox imageUrl={imageUrl} onClose={() => setLightboxOpen(false)} />
       ) : null}

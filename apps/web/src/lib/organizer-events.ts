@@ -207,7 +207,7 @@ type MapboxFeature = {
 
 // Server-side geocode (never trusts client coordinates). Same Mapbox v5
 // endpoint and bbox/proximity hints as lib/geocoding.ts's interactive picker.
-async function geocodeVenueAddress(address: string, market: MarketConfig) {
+export async function geocodeVenueAddress(address: string, market: MarketConfig) {
   const token = process.env.MAPBOX_ACCESS_TOKEN ?? process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
   if (!token) throw new Error('Server missing a Mapbox token');
   const { minLng, minLat, maxLng, maxLat } = market.geocodeBbox;

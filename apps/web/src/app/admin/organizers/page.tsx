@@ -40,6 +40,9 @@ export default async function AdminOrganizersPage({ searchParams }: PageProps) {
             {t.label}
           </Link>
         ))}
+        <Link href="/admin/submissions" className={styles.tab}>
+          Submissions →
+        </Link>
       </nav>
       {organizers.length === 0 ? (
         <p className={styles.empty}>Nothing here.</p>

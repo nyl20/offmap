@@ -287,7 +287,75 @@ export type FeedbackPostWithAuthorRow = FeedbackPostRow & {
 };
 
 export type CommunitySubmissionKind = 'event' | 'place';
-export type CommunitySubmissionStatus = 'pending' | 'promoted' | 'discarded';
+// 'duplicate' = already on the map: linked to an existing listing, but no
+// points and no "shared by" sticker. See 20261227000000_community_submission_review.sql.
+export type CommunitySubmissionStatus = 'pending' | 'promoted' | 'duplicate' | 'discarded';
+
+export type SubmissionCheckStatus = 'pass' | 'warn' | 'fail';
+
+export type SubmissionCheck = {
+  id: string;
+  label: string;
+  status: SubmissionCheckStatus;
+  detail: string;
+  evidence?: string | null;
+};
+
+export type SubmissionVerdict = 'verified' | 'likely' | 'needs_look' | 'suggest_reject';
+
+export type SubmissionImageCandidate = {
+  source: 'submitter_photo' | 'website' | 'logo';
+  url: string;
+  // Storage path inside user-photos, for the submitter's own photo.
+  storagePath?: string | null;
+};
+
+// Written by data/ingestion/db/submission-checks.js. Every proposed field
+// carries where it came from, so the admin can see what the user said vs.
+// what we found.
+export type SubmissionProposal = {
+  name: string;
+  // Events: the venue to hang the event on (existing venue id when one sits
+  // at the address, else a name for a new one).
+  venueName: string | null;
+  venueId: number | null;
+  address: string | null;
+  addressLine: string | null;
+  city: string | null;
+  region: string | null;
+  postalCode: string | null;
+  lat: number | null;
+  lng: number | null;
+  neighborhood: string | null;
+  market: string | null;
+  websiteUrl: string | null;
+  phone: string | null;
+  openingHours: string | null;
+  description: string | null;
+  categories: string[];
+  subCategories: string[];
+  isHostOnly: boolean;
+  images: SubmissionImageCandidate[];
+  eventSourceUrl: string | null;
+  eventSourceRender: boolean;
+  sources: Record<string, string>;
+};
+
+export type SubmissionDuplicate = {
+  venueId: number;
+  name: string;
+  address: string | null;
+  reason: string;
+  canDisplay: boolean;
+};
+
+export type SubmissionReviewData = {
+  verdict: SubmissionVerdict;
+  checks: SubmissionCheck[];
+  proposed: SubmissionProposal;
+  duplicates: SubmissionDuplicate[];
+  version: number;
+};
 
 export type CommunitySubmissionRow = {
   id: number;
@@ -302,6 +370,16 @@ export type CommunitySubmissionRow = {
   status: CommunitySubmissionStatus;
   image_storage_path: string | null;
   created_at: string;
+  venue_id: number | null;
+  event_id: number | null;
+  category_hints: string[] | null;
+  review_data: SubmissionReviewData | null;
+  checked_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  celebrated_at: string | null;
+  followed_up_at: string | null;
 };
 
 export type FeedbackCommentRow = {
@@ -436,7 +514,9 @@ export type NotificationKind =
   | 'cohost_invite'
   | 'organizer_approved'
   | 'organizer_rejected'
-  | 'organizer_suspended';
+  | 'organizer_suspended'
+  | 'submission_approved'
+  | 'submission_duplicate';
 
 export type NotificationRow = {
   id: number;
@@ -444,6 +524,8 @@ export type NotificationRow = {
   kind: NotificationKind;
   organizer_id: string | null;
   event_id: number | null;
+  venue_id: number | null;
+  submission_id: number | null;
   body: string | null;
   read_at: string | null;
   created_at: string;
@@ -452,6 +534,7 @@ export type NotificationRow = {
 export type NotificationWithContextRow = NotificationRow & {
   organizers: Pick<OrganizerRow, 'slug' | 'display_name' | 'avatar_path'> | null;
   events: { id: number; title: string; start_time: string } | null;
+  venues: { id: number; name: string } | null;
 };
 
 export type CohostStatus = 'pending' | 'accepted' | 'declined';

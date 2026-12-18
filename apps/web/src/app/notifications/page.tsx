@@ -41,6 +41,29 @@ function describe(n: NotificationWithContextRow): { text: React.ReactNode; href:
       return { text: <>Your organizer application wasn’t approved{n.body ? `: ${n.body}` : '.'}</>, href: '/organizer/apply' };
     case 'organizer_suspended':
       return { text: <>Your organizer account was suspended{n.body ? `: ${n.body}` : '.'}</>, href: '/account' };
+    // body = the submission's name (see admin_review_submission).
+    case 'submission_approved': {
+      const name = n.venues?.name ?? ev?.title ?? n.body ?? 'Your suggestion';
+      return {
+        text: (
+          <>
+            🎉 <strong>{name}</strong> is on the map, thanks to you!
+          </>
+        ),
+        href: n.venue_id ? `/venue/${n.venue_id}` : n.event_id ? `/event/${n.event_id}` : '/account',
+      };
+    }
+    case 'submission_duplicate': {
+      const name = n.venues?.name ?? ev?.title ?? n.body ?? 'your suggestion';
+      return {
+        text: (
+          <>
+            Thanks for suggesting <strong>{name}</strong> — it was already on the map, so you’ve got good taste.
+          </>
+        ),
+        href: n.venue_id ? `/venue/${n.venue_id}` : n.event_id ? `/event/${n.event_id}` : null,
+      };
+    }
     default:
       return { text: 'Update', href: null };
   }

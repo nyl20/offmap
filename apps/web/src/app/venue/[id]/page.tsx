@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ClockIcon, MapPinIcon, PhoneIcon } from '@phosphor-icons/react/ssr';
 
-import { getDuplicateVenueIds, getEventsByVenueIds, getVenueById } from '@offmap/db';
+import { getDuplicateVenueIds, getEventsByVenueIds, getListingCredit, getVenueById } from '@offmap/db';
 import {
   buildDirectionsUrl,
   isOnView,
@@ -63,7 +63,12 @@ export default async function VenueDetailPage({ params }: PageProps) {
   // this same real-world place than the one search/this page resolved to —
   // see getDuplicateVenueIds for why. Query events across the whole
   // cluster, not just venue.id.
-  const duplicateVenueIds = await getDuplicateVenueIds(supabase, venue.id);
+  // "shared by @username" sticker: the community member whose approved
+  // /suggest submission put this place on the map (null for everything else).
+  const [duplicateVenueIds, sharedBy] = await Promise.all([
+    getDuplicateVenueIds(supabase, venue.id),
+    getListingCredit(supabase, 'venue', venue.id),
+  ]);
   const eventRows = await getEventsByVenueIds(supabase, duplicateVenueIds);
   // Exhibitions already open get their own "On view" rail (soonest-closing
   // first); everything else — including shows that haven't opened yet — is
@@ -169,6 +174,7 @@ export default async function VenueDetailPage({ params }: PageProps) {
         icon={category ? <CategoryIcon category={category.id} size={64} /> : <MapPinIcon weight="duotone" size={64} />}
         kind="venue"
         id={venue.id}
+        sharedBy={sharedBy}
       />
       {!displayImageUrl ? (
         <div className={styles.addPhotoRow}>

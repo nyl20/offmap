@@ -95,7 +95,19 @@
   height: 44px;
 }
 
+/* Bottom-left: the top corners hold back / save / been. */
+.sticker {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+}
+
 @media (max-width: 640px) {
+  .sticker {
+    left: 14px;
+    bottom: 14px;
+  }
+
   .hero {
     aspect-ratio: 1 / 1;
     border-radius: var(--radius-lg);
