@@ -43,6 +43,9 @@ function normalizeItem(item) {
   if (!item?.name || !item?.url || !item?.startDate) return null;
 
   const loc  = item.location;
+  // Online-only listing: no location, or a schema.org VirtualLocation. Same
+  // rule as the API path below (is_online_event) and scrapers/eventbrite.js.
+  if (!loc || loc['@type'] === 'VirtualLocation') return null;
   const addr = loc?.address ?? {};
   const geo  = loc?.geo ?? {};
 

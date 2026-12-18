@@ -67,7 +67,7 @@ The `com.mapapp.scrape` LaunchAgent fires `scripts/run-daily-scrape.sh` at 4pm l
 
 | Tier | Scrapers | When |
 |---|---|---|
-| daily | reddit, timeout, untappedcities, luma, eventbrite, residentadvisor, nycopendata, genericurl | every run |
+| daily | reddit, timeout, untappedcities, luma, eventbrite, residentadvisor, genericurl | every run |
 | every3 | nycparks, galleriesnow, dia, umma, icp, bureau, easternmarket | every 3rd day (days since the Unix epoch divisible by 3) |
 | weekly | local-spots, osm_museums | Sundays |
 
@@ -163,7 +163,7 @@ Schema lives in `offmap/supabase/migrations_archive/` (applied) and `migrations/
 | `donyc.js` | Do NYC (`donyc.com/events`). Full Schema.org microformat with embedded lat/lng, address parts, and `external_id` (URL date+slug). `candidate`. |
 | `nycparks.js` | NYC Parks events calendar (`nycgovparks.org/events`). Static HTML with Schema.org Event microdata, paginated up to 20 pages. `candidate`. Overlaps with `nycopendata.js` (same city agency, different feed) — relies on `recompute_duplicate_groups()` + the API's duplicate-group filtering to avoid showing the same event twice. |
 | `residentadvisor.js` | Resident Advisor GraphQL API (area ID 8 = NYC). ~250 events/run with venue lat/lng, artist tags, `external_id` (RA event id), `age_restriction` (their `minimumAge` field — RA's electronic shows are almost always 21+), and `organizer_name` (first promoter). `candidate`. |
-| `nycopendata.js` | NYC Open Data Socrata API (dataset tvpp-9vvx). Filters to public-interest event types: Special Events, Farmers Markets, Block Parties, Parades, etc. Excludes sports permits. `candidate`. Supplies `external_id` (`event_id`) and `organizer_name` (the issuing city agency). |
+| `nycopendata.js` | **Paused (2026-12-15), not registered in `runner.js`** — it's the city's permit feed (field bookings, lawn closures, crew work) with no usable category, so junk like "High School Track Team Practice" landed in Community & Culture. NYC Open Data Socrata API (dataset tvpp-9vvx). Filters to public-interest event types: Special Events, Farmers Markets, Block Parties, Parades, etc. Excludes sports permits. `candidate`. Supplies `external_id` (`event_id`) and `organizer_name` (the issuing city agency). |
 | `brooklynmuseum.js` | **Stub** — Vercel-blocked; needs API key from brooklynmuseum.org/opencollection/api. See file for notes. |
 | `met.js` | **Stub** — Vercel-blocked; no events-specific API. See file for notes. |
 | `museums.js` | NYC museums & art galleries as permanent **venues**, not events — OpenStreetMap Overpass API (`tourism=museum`/`tourism=gallery` within the NYC bbox), no key needed. Exports `fetchVenues()` + `venueOnly = true` instead of `fetchEvents()`; `runner.js` routes these through `upsertVenue()` only (never `insertEvent()`). Supplies coordinates directly (skips Mapbox forward geocoding) and the raw OSM `opening_hours` string into `venue_opening_hours`. Writes OSM's `addr:suburb`/`is_in:neighbourhood` into `neighborhood` directly when present; venues OSM didn't tag with one fall through to the regular `backfillNeighborhoods()` reverse-geocode pass. Source name logged as `osm_museums`. |

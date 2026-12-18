@@ -29,7 +29,7 @@ cd "$PROJECT_ROOT"
 #          self-throttles its paid Apify renders to ~weekly via
 #          event_sources.min_recheck_hours, so it's cheap to run daily.
 #          reddit is skipped by runner.js until REDDIT_CLIENT_ID is set.
-DAILY="reddit timeout untappedcities luma eventbrite residentadvisor nycopendata genericurl"
+DAILY="reddit timeout untappedcities luma eventbrite residentadvisor genericurl"  # nycopendata paused 2026-12-15 (permit feed; see runner.js)
 # every3 — listed well ahead (NYC Parks ~1-4% over within 72h; exhibitions
 #          ~0%). nycparks alone takes ~4h; dia/umma are billed Apify renders.
 EVERY3="nycparks galleriesnow dia umma icp bureau easternmarket"

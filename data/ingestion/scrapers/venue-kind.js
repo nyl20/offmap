@@ -92,6 +92,37 @@ const MUSIC_NAME_RE = /\b(symphony|philharmonic|concert|music|jazz|orchestra)\b/
 export const CRAFT_NAME_RE = /\b(clay|pottery|potters?|ceramics?|paint(ing)? with a twist|palette|wine (&|and) design|glass|printmaking|print ?space|press|textiles?|crafts?|craftsman|craftspring|sewing|knit\w*|fiber)\b/i;
 const CRAFT_SUBS = new Set(['Pottery', 'Paint & Sip', 'Fiber Arts', 'Weaving', 'Craft Workshop', 'Jewelry Making', 'Drawing']);
 
+// ------------------------------------------- museums & historic houses ----
+// A museum's own categories are about the museum. Ones that only an event
+// held there could have given it — a Parks nature walk on the grounds
+// (Outdoors), a holiday market (Shopping), a fashion show, a 5K or yoga
+// class (Wellness) — are stripped. Before 20261217000000 every event's
+// categories stuck to the venue for good; Intrepid Museum ended up a
+// "Wellness" place, Lefferts Historic House an "Outdoors" one.
+const MUSEUM_NAME_RE = /\b(museums?|galler(y|ies)|galerie|kunsthalle|historic(al)? (house|site|society)|historical society|mansion|homestead|farmhouse|heritage cent(er|re)|art cent(er|re)|cent(er|re) for (contemporary )?arts?)\b/i;
+const MUSEUM_POI = new Set(['museum', 'art_gallery', 'history_museum', 'art_museum', 'science_museum']);
+// Not Nightlife: some "galleries" are party venues (Tangent Gallery, Detroit).
+const MUSEUM_EVENT_ONLY = new Set(['Outdoors & Nature', 'Shopping', 'Fashion', 'Wellness']);
+
+function isMuseumLike(v) {
+  const name = String(v.name ?? '');
+  if (RETAIL_NAME_RE.test(name.replace(/\b(museum|gallery) (store|shop)\b/i, ''))) return false;
+  return MUSEUM_NAME_RE.test(name) || (v.poi_categories ?? []).some(p => MUSEUM_POI.has(p));
+}
+
+// ------------------------------------------------------------- wellness ----
+// Wellness is a kind of PLACE only for gyms, studios, spas and the like. A
+// yoga class or 5K held at a church, pier, café or museum makes the EVENT
+// Wellness, not the venue. Stripped when the venue has another category to
+// fall back on (an empty array would hide it: venue_display_ok).
+const WELLNESS_NAME_RE = /\b(gym|fit|yoga|pilates|spa|wellness|meditation|dharma|zen|sangha|healing|barre|cycl(e|ing) studio|spin|boxing|climbing|bouldering|crossfit|martial arts?|jiu[- ]?jitsu|karate|taekwondo|kung fu|dojo|massage|sauna|bathhouse|banya|float|reiki|breathwork|run(ning)? club|recreation cent(er|re)|rec cent(er|re)|field house|play cent(er|re)|ice rink|skating|aquatic|natatorium|pool)/i;
+const WELLNESS_POI = new Set(['gym', 'fitness_center', 'yoga_studio', 'spa', 'sports_club', 'martial_arts', 'climbing', 'massage', 'wellness', 'sauna', 'pilates_studio']);
+const WELLNESS = 'Wellness';
+
+function isWellnessBusiness(v) {
+  return WELLNESS_NAME_RE.test(String(v.name ?? '')) || (v.poi_categories ?? []).some(p => WELLNESS_POI.has(p));
+}
+
 const VAM = 'Visual Arts & Museums';
 const uniq = xs => [...new Set(xs)];
 const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
@@ -127,6 +158,16 @@ export function venueKindCorrection(v) {
     && (subs.some(s => CRAFT_SUBS.has(s)) || CRAFT_NAME_RE.test(name))) {
     rule = 'craft-studio';
     next = uniq([...cats.filter(c => c !== VAM), 'Arts & Crafts']);
+  } else if (cats.includes(VAM) && isMuseumLike(v) && cats.some(c => MUSEUM_EVENT_ONLY.has(c))) {
+    rule = 'museum';
+    next = cats.filter(c => !MUSEUM_EVENT_ONLY.has(c));
+  }
+
+  // Applies on top of whichever rule above matched (or none).
+  const base = next ?? cats;
+  if (base.includes(WELLNESS) && base.length > 1 && !isWellnessBusiness(v)) {
+    rule ??= 'wellness-not-business';
+    next = base.filter(c => c !== WELLNESS);
   }
 
   if (!rule || sameSet(next, cats)) return null;

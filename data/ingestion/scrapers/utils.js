@@ -249,6 +249,18 @@ export function isExcludedAudience(title, description) {
   return EXCLUDED_AUDIENCE_PATTERNS.some(pattern => text.includes(pattern));
 }
 
+// ── Services listed as events ───────────────────────────────────────────
+// Things a city agency, clinic or charity posts on an events calendar that
+// aren't something to go out for: blood drives, giveaways, job fairs,
+// resident meetings (2026-12-15: "Marine Park Blood Drive" from NYC Parks).
+// Narrow on purpose: a "toy drive" is often a party collecting toys
+// ("TOP2BTTM TOY DRIVE" at SOS), so only giveaway/distribution count.
+const NON_EVENT_TITLE = /\b(blood (drive|donation)|flu shots?|vaccin(e|ation)s? (clinic|event)|health screenings?|mobile (medical|health) unit|food (distribution|giveaway)|(toy|coat|turkey|backpack|school supply) (giveaway|distribution)|toy giveaway|job fair|career fair|resident (update )?meeting|tenant (association )?meeting|tax prep(aration)? (clinic|help))\b/i;
+
+export function isNonEventListing(title) {
+  return NON_EVENT_TITLE.test(String(title ?? ''));
+}
+
 // ── Event times ──────────────────────────────────────────────────────────
 // Several sources hand us local wall-clock times with no UTC offset —
 // Resident Advisor's GraphQL ("2026-12-19T21:00:00.000"), NYC Open Data, and
@@ -326,13 +338,19 @@ export function normalizeEventTimes(row, fallbackTimeZone) {
 // *named* with the word mid-title isn't dropped.
 // Prefix requires a delimiter after the word ("CANCELED: …", "[Cancelled] …")
 // so a show titled "Cancelled Plans Comedy Night" survives.
-const CANCELED_TITLE_PREFIX = /^\s*(?:[[(]\s*cancel+ed\s*[)\]]|cancel+ed\s*[:\-–—!|])/i;
-const CANCELED_TITLE_SUFFIX = /(?:^|\s)(?:-|–|—|\(|\[)\s*cancel+ed\s*[)\]]?\s*$/i;
-const CANCELED_URL_SLUG     = /\/cancel+ed-[^/]*\/?(?:[?#].*)?$/i;
+// "Postponed" is treated the same (2026-12-15: "Postponed - The Pilgrims …"
+// was still listed on its original date).
+const CANCELED_TITLE_PREFIX = /^\s*(?:[[(]\s*(?:cancel+ed|postponed)\s*[)\]]|(?:cancel+ed|postponed)\s*[:\-–—!|])/i;
+const CANCELED_TITLE_SUFFIX = /(?:^|\s)(?:-|–|—|\(|\[)\s*(?:cancel+ed|postponed)\s*[)\]]?\s*$/i;
+const CANCELED_URL_SLUG     = /\/(?:cancel+ed|postponed)-[^/]*\/?(?:[?#].*)?$/i;
+// A notice posted as an event: "All Rose Events by Gino are Herby Cancelled
+// due to …", "Tonight's show has been postponed".
+const CANCELED_NOTICE       = /\b(?:are|is|has been|have been|been|now)\s+(?:now\s+)?(?:here?by\s+|officially\s+)?(?:cancel+ed|postponed)\b/i;
 
 export function isCanceledEvent(title, sourceUrl) {
   return CANCELED_TITLE_PREFIX.test(title ?? '')
       || CANCELED_TITLE_SUFFIX.test(title ?? '')
+      || CANCELED_NOTICE.test(title ?? '')
       || CANCELED_URL_SLUG.test(sourceUrl ?? '');
 }
 
@@ -340,7 +358,7 @@ export function isCanceledEvent(title, sourceUrl) {
 // the original, still-live listing a canceled copy replaces.
 export function stripCanceledMarker(title) {
   return String(title ?? '')
-    .replace(/^\s*[[(]?\s*cancel+ed\s*[)\]]?\s*[:\-–—]?\s*/i, '')
+    .replace(/^\s*[[(]?\s*(?:cancel+ed|postponed)\s*[)\]]?\s*[:\-–—]?\s*/i, '')
     .replace(CANCELED_TITLE_SUFFIX, '')
     .trim();
 }

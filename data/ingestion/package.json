@@ -29,6 +29,7 @@
     "test-tiktok-extract": "node pipelines/test-tiktok-extract.js",
     "purge-canceled-events": "node pipelines/purge-canceled-events.js",
     "purge-nycparks-excluded": "node pipelines/purge-nycparks-excluded.js",
+    "purge-irrelevant-events": "node pipelines/purge-irrelevant-events.js",
     "reclassify-venues": "node pipelines/reclassify-venues.js",
     "set-venue-category": "node pipelines/set-venue-category.js",
     "apply-venue-kinds": "node pipelines/apply-venue-kinds.js",

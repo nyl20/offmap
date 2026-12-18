@@ -163,6 +163,11 @@ export async function enrichFromDestinationApi(rows) {
     // keyword-matched by classify.js, so it made every Eventbrite class hit
     // the generic `workshop` rule → Talks & Education, including craft and
     // cooking classes. Format is used structurally in mapEventbriteTaxonomy.
+    // Online-only listings (webinars, livestreams, "(WATCH ONLINE)" talks)
+    // have no venue; normalizeItem gave them the city as one, which pinned
+    // them to the middle of the city map. Dropped in fetchEvents.
+    row.is_online = ev.is_online_event === true;
+
     row.tags = [category, subCategory].filter(Boolean);
     row.category = category ?? null;
     Object.assign(row, mapEventbriteTaxonomy(category, subCategory, format));
@@ -248,6 +253,7 @@ function normalizeItem(item, marketSlug, marketConfig) {
     source_name:   'Eventbrite',
     confidence_score: 0.85,
     review_status: 'candidate',
+    no_location:   !loc || loc['@type'] === 'VirtualLocation',
   };
 }
 
@@ -280,9 +286,14 @@ export async function fetchEvents(marketSlug = 'nyc') {
       if (row) pageRows.push(row);
     }
     const categorized = await enrichFromDestinationApi(pageRows);
-    rows.push(...pageRows);
+    // Online events aren't places to go. If the destination API call failed
+    // (is_online unknown), a listing with no location at all is treated the
+    // same way: the JSON-LD omits `location` for online events.
+    const inPerson = pageRows.filter(r => !(r.is_online ?? r.no_location));
+    for (const r of inPerson) { delete r.is_online; delete r.no_location; }
+    rows.push(...inPerson);
 
-    console.log(`[eventbrite] ${pageUrl}: ${pageRows.length} new events (${categorized} with an Eventbrite category)`);
+    console.log(`[eventbrite] ${pageUrl}: ${inPerson.length} new events (${categorized} with an Eventbrite category, ${pageRows.length - inPerson.length} online skipped)`);
     await new Promise(r => setTimeout(r, 500));
   }
 

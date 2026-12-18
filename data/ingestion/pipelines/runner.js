@@ -7,7 +7,7 @@ import { checkVenueClosures } from '../db/venue-closure.js';
 import { classifyVenuePoiTypes } from '../db/venue-poi-type.js';
 import { enrichBareVenues } from '../db/venue-bare-enrich.js';
 import { enforceVenueKindCategories } from '../db/venue-kind-categories.js';
-import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
+import { isExcludedAudience, isIrrelevantVenueName, isCanceledEvent, isNonEventListing, normalizeEventTimes, validateImageUrl } from '../scrapers/utils.js';
 import { removeCanceledEvent } from '../db/canceled-events.js';
 import * as reddit        from '../scrapers/reddit.js';
 import * as bbg           from '../scrapers/bbg.js';
@@ -22,7 +22,6 @@ import * as thrillist       from '../scrapers/thrillist.js';
 import * as donyc           from '../scrapers/donyc.js';
 import * as nycparks        from '../scrapers/nycparks.js';
 import * as residentadvisor from '../scrapers/residentadvisor.js';
-import * as nycopendata     from '../scrapers/nycopendata.js';
 import * as brooklynmuseum  from '../scrapers/brooklynmuseum.js';
 import * as met             from '../scrapers/met.js';
 import * as museums         from '../scrapers/museums.js';
@@ -54,11 +53,22 @@ import * as genericurl        from '../scrapers/genericurl/index.js';
 // ("HOLIDAYS"), and curated section titles rotate — together ~61% coverage
 // on rotating labels. Scraper code is untouched; to resume, re-add the
 // import and `partiful` to the array below.
+//
+// nycopendata — paused 2026-12-15: it's the city's PERMIT feed (Socrata
+// tvpp-9vvx), not an events calendar, and has no category source (event_type
+// is "Special Event" for nearly everything, so every row fell back to
+// Community & Culture). Live rows included "Forest" (a Long Meadow booking),
+// "High School Track Team Practice", "Lawn Closure", "Lawn and Field Crew",
+// "Miscellaneous", "Concessions Event", gazebo construction and RC-plane
+// field permits. The public items in it (NYRR runs, park stewardship) are
+// already in the NYC Parks feed. Code is intact; to resume, re-add
+// `import * as nycopendata from '../scrapers/nycopendata.js';` and
+// `nycopendata` to the array below.
 const SCRAPERS = [
   reddit, bbg, moma, timeout,
   theskint, untappedcities, luma,
   eventbrite, dice, thrillist,
-  donyc, nycparks, residentadvisor, nycopendata,
+  donyc, nycparks, residentadvisor,
   brooklynmuseum, met, museums, icp, bureau,
   easternmarket, dia, umma,
   galleriesnow,
@@ -295,6 +305,11 @@ export async function runScrapers({ skipGeocode = false, only = null, market = n
         if (isExcludedAudience(row.title, row.description)) {
           summary.skipped++;
           audienceExcluded++;
+          continue;
+        }
+        // Blood drives, giveaways, job fairs — services, not outings.
+        if (isNonEventListing(row.title)) {
+          summary.skipped++;
           continue;
         }
         // Canceled listings are never inserted, and since NYC Parks
